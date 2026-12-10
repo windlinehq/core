@@ -101,7 +101,6 @@ export function createScopeRegistry() {
       return (entries.get(ref)?.providers.length ?? 0) > 0;
     },
     scope(ref: ScopeRef): ScopeHandle {
-      providerFor(ref);
       return { call: (method, ...args) => dispatch(ref, method, args) };
     },
     providers,

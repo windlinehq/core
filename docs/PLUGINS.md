@@ -89,11 +89,10 @@ version the consumer requested.
 ### Calling a scope
 
 `context.scope(ref)` returns a handle for an exact ref in the plugin's
-`require` or `want` list once a provider has started. The lookup uses the
-providers available at the time of the call, so a wanted scope can become
-available after the consumer's `init`. The lookup throws if the ref is
-undeclared or has no started provider. A handle requires one started provider
-for its ref.
+`require` or `want` list, even if a wanted provider has not started yet. Each
+call looks up the provider at call time, so a wanted scope can become available
+after the consumer's `init`. The lookup throws if the ref is undeclared. The
+call promise rejects if no provider has started for its ref.
 
 `await handle.call(method, ...args)` dispatches through core. Core calls the
 named own function with the implementation object as `this` and passes the

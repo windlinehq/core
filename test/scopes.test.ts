@@ -29,7 +29,29 @@ test("lists started providers and consumers by scope ref", async () => {
       { ref: "absent@1", providers: [], consumers: ["b-wanted"] },
       { ref: "example@2", providers: ["provider"], consumers: [] },
     ]);
+
+    const providerNames = core.providers("example@1");
+    const consumerNames = core.consumers("example@1");
+    const listings = core.listScopes();
+    providerNames.push("unexpected");
+    consumerNames.pop();
+    listings[0].ref = "other@1";
+    listings[0].providers.push("unexpected");
+    listings[0].consumers.pop();
+    listings.pop();
+    expect(core.providers("example@1")).toEqual(["provider"]);
+    expect(core.consumers("example@1")).toEqual(["b-wanted", "a-required"]);
+    expect(core.listScopes()).toHaveLength(3);
+    expect(core.listScopes()[0].ref).toBe("example@1");
   });
+});
+
+test("exports an immutable SDK scope catalog", () => {
+  expect(Object.isFrozen(scopes)).toBe(true);
+  expect(scopes.every(Object.isFrozen)).toBe(true);
+  expect(Reflect.set(scopes[0], "name", "changed")).toBe(false);
+  expect(Reflect.set(scopes, "2", { name: "changed", version: 1, cardinality: "multiple" })).toBe(false);
+  expect(scopes.map(({ name }) => name)).toEqual(["agent", "context"]);
 });
 
 test.each([
@@ -121,7 +143,8 @@ test("calls a wanted scope after its provider starts", async () => {
       export let callProvider: () => Promise<unknown>;
       export default {
         init({ scope }) {
-          callProvider = () => scope("example@1").call("run");
+          const handle = scope("example@1");
+          callProvider = () => handle.call("run");
         },
       };
     `);
@@ -139,6 +162,29 @@ test("calls a wanted scope after its provider starts", async () => {
   });
 });
 
+test("a wanted handle rejects calls if its provider never starts", async () => {
+  await withTempHome(async (home) => {
+    const consumer = await writePlugin(home, "consumer", { want: ["absent@1"] }, `
+      export let savedHandle: { call(method: string, ...args: unknown[]): Promise<unknown> };
+      export default {
+        init({ scope }) {
+          savedHandle = scope("absent@1");
+        },
+      };
+    `);
+
+    const core = await startCore({ home });
+    expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["consumer"]);
+    expect(core.rejected).toEqual([]);
+    expect(core.listScopes()).toEqual([
+      { ref: "absent@1", providers: [], consumers: ["consumer"] },
+    ]);
+    const { savedHandle } = await import(pathToFileURL(join(consumer, "main.ts")).href);
+    await expect(savedHandle.call("run")).rejects.toThrow('No started provider for scope "absent@1".');
+    expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["consumer"]);
+  });
+});
+
 const callErrors: [string, Partial<PluginManifest>, ScopeRef, string, string][] = [
   ["an undeclared scope", {}, "example@1", "run",
     'Plugin "b-consumer" did not declare scope "example@1" in require or want.'],
@@ -146,16 +192,29 @@ const callErrors: [string, Partial<PluginManifest>, ScopeRef, string, string][] 
     'No started provider for scope "absent@1".'],
   ["a missing own method", { want: ["example@1"] }, "example@1", "toString",
     'Provider "a-provider" for scope "example@1" has no method "toString".'],
+  ["an inherited method", { want: ["example@1"] }, "example@1", "inherited",
+    'Provider "a-provider" for scope "example@1" has no method "inherited".'],
+  ["the Object constructor", { want: ["example@1"] }, "example@1", "constructor",
+    'Provider "a-provider" for scope "example@1" has no method "constructor".'],
+  ["the prototype getter", { want: ["example@1"] }, "example@1", "__proto__",
+    'Provider "a-provider" for scope "example@1" has no method "__proto__".'],
 ];
 
 test.each(callErrors)("reports %s", async (_description, fields, ref, method, message) => {
   await withTempHome(async (home) => {
-    await writePlugin(home, "a-provider", { provides: ["example@1"] },
-      'export default { scopes: { "example@1": { run() {} } }, init() {} };');
+    const implementation = method === "inherited"
+      ? `
+        const inherited = { inherited() { return "not declared"; } };
+        const scope = Object.create(inherited);
+        scope.run = () => {};
+        export default { scopes: { "example@1": scope }, init() {} };
+      `
+      : 'export default { scopes: { "example@1": { run() {} } }, init() {} };';
+    await writePlugin(home, "a-provider", { provides: ["example@1"] }, implementation);
     await writePlugin(home, "b-consumer", fields, `
       export default {
         init({ scope }) {
-          return scope("${ref}").call("${method}");
+          return scope(${JSON.stringify(ref)}).call(${JSON.stringify(method)});
         },
       };
     `);
@@ -163,6 +222,32 @@ test.each(callErrors)("reports %s", async (_description, fields, ref, method, me
     const core = await startCore({ home, log() {} });
     expect(core.rejected).toEqual([{ name: "b-consumer", reason: `Plugin failed to start. ${message}` }]);
     expect(core.consumers(ref)).toEqual([]);
+  });
+});
+
+test("provider method errors reject calls without stopping core", async () => {
+  await withTempHome(async (home) => {
+    const consumer = await writePlugin(home, "consumer", { require: ["example@1"] }, `
+      export let invoke: () => Promise<unknown>;
+      export default {
+        init({ scope }) {
+          const handle = scope("example@1");
+          invoke = () => handle.call("run");
+        },
+      };
+    `);
+    await writePlugin(home, "provider", { provides: ["example@1"] }, `
+      export default {
+        scopes: { "example@1": { run() { throw new Error("provider failed"); } } },
+        init() {},
+      };
+    `);
+
+    const core = await startCore({ home });
+    const { invoke } = await import(pathToFileURL(join(consumer, "main.ts")).href);
+    await expect(invoke()).rejects.toThrow("provider failed");
+    expect(core.rejected).toEqual([]);
+    expect(core.providers("example@1")).toEqual(["provider"]);
   });
 });
 
@@ -178,6 +263,7 @@ test.each([
   await withTempHome(async (home) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, `
       import { writeFile } from "node:fs/promises";
+      await writeFile(new URL("./imported", import.meta.url), "imported");
       export default {
         ${fields}
         init() {
@@ -193,6 +279,7 @@ test.each([
       { name: "provider", reason: `Plugin failed to start. ${message}` },
       { name: "consumer", reason: "No started provider for required scopes example@1." },
     ]);
+    expect(existsSync(join(home, "plugins", "provider", "imported"))).toBe(true);
     expect(existsSync(join(home, "plugins", "provider", "initialized"))).toBe(false);
     expect(core.listScopes()).toEqual([]);
   });
