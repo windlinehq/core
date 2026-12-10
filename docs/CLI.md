@@ -25,7 +25,9 @@ The CLI requires an existing home and rejects links at `config.toml` and
 Git paths and `file://` URLs. Plugins are not on npm.
 
 Install requires an existing `plugins/` directory in the resolved home. Git
-clones without prompts or hooks. The CLI checks `windline.json` before
+clones without prompts, hooks, redirects, or submodule checkout. It skips
+system, global, and inherited command-line Git settings, including credential
+helpers and checkout filters. The CLI checks `windline.json` before
 placing the checkout, including its `.git` directory, at `plugins/<name>/`.
 The name comes from the manifest. If that path exists, the install fails.
 Folder names starting with `.install-` are reserved for staging and skipped

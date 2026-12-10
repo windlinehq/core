@@ -6,9 +6,17 @@ import { errorMessage } from "./errors";
 import { ensurePluginDataDir, pluginDataDir } from "./home";
 import { pluginStagingPrefix, readStagedPluginManifest } from "./manifest";
 
+const sourceControl = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+const invalidSource = "Plugins install from GitHub URLs and are not on npm. An absolute local Git path or file URL can be used for tests.";
+
+function isLocalPath(path: string): boolean {
+  return isAbsolute(path) && (process.platform !== "win32" || /^[A-Za-z]:/.test(path));
+}
+
 export function parsePluginSource(source: string): string {
-  if (isAbsolute(source) && !source.includes("\0")) return source;
-  if (!/[\r\n?#\0]/.test(source)) {
+  if (sourceControl.test(source)) throw new Error(invalidSource);
+  if (isLocalPath(source)) return source;
+  if (!/[?#]/.test(source)) {
     const github = /^(https:\/\/github\.com\/|git@github\.com:)[A-Za-z0-9-]+\/([A-Za-z0-9_.-]+)$/.exec(source);
     if (github && (github[1].startsWith("https:") || source.endsWith(".git"))) {
       const repo = github[2].replace(/\.git$/, "");
@@ -18,11 +26,11 @@ export function parsePluginSource(source: string): string {
       try {
         const url = new URL(source);
         const path = fileURLToPath(url);
-        if (!url.hostname && !path.includes("\0")) return path;
+        if (!url.hostname && isLocalPath(path) && !sourceControl.test(path)) return path;
       } catch {}
     }
   }
-  throw new Error("Plugins install from GitHub URLs and are not on npm. An absolute local Git path or file URL can be used for tests.");
+  throw new Error(invalidSource);
 }
 
 function entryAt(path: string) {
@@ -36,12 +44,21 @@ export async function installPlugin(home: string, repo: string): Promise<string>
   const staging = await mkdtemp(join(plugins, pluginStagingPrefix));
   try {
     try {
+      const allowed = process.env.GIT_ALLOW_PROTOCOL?.split(":");
+      const protocols = ["file", "https", "ssh"].filter((protocol) => allowed?.includes(protocol) ?? true);
       const clone = Bun.spawn([
-        "git", "-c", `core.hooksPath=${devNull}`, "clone", "--no-local", "--no-recurse-submodules",
+        "git", "-c", `core.hooksPath=${devNull}`, "-c", "http.followRedirects=false",
+        "clone", "--no-local", "--no-recurse-submodules",
         "--template=", "--", repo, staging,
       ], {
         env: {
           ...process.env,
+          GIT_ALLOW_PROTOCOL: protocols.join(":"),
+          GIT_CONFIG_GLOBAL: devNull,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_COUNT: "0",
+          GIT_CONFIG_PARAMETERS: undefined,
+          GIT_NO_LAZY_FETCH: "1",
           GIT_TERMINAL_PROMPT: "0",
           GIT_ASKPASS: "false",
           GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
@@ -69,6 +86,7 @@ export async function installPlugin(home: string, repo: string): Promise<string>
 
     const destination = join(plugins, name);
     const collision = `Plugin path for ${JSON.stringify(name)} already exists.`;
+    // A plain rename can replace an empty directory created after this check.
     if (await entryAt(destination)) throw new Error(collision);
     await rename(staging, destination).catch(async (error) => {
       if (error.code === "EEXIST" || error.code === "ENOTEMPTY" || await entryAt(destination)) {
