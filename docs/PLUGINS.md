@@ -95,6 +95,21 @@ after the consumer's `init`. The lookup throws if the ref is undeclared. The
 call promise rejects if no provider has started for its ref.
 
 `await handle.call(method, ...args)` dispatches through core. Core calls the
-named own function with the implementation object as `this` and passes the
-arguments through. The call returns a promise for the method's result. It
-rejects if the method is missing or the provider throws or rejects.
+named own function as `method(call, ...args)` with the implementation object
+as `this`. The call returns a promise for the method's result. It rejects if
+the method is missing or the provider throws or rejects.
+
+### Caller identity (provisional)
+
+Core stamps every scope call it dispatches with the caller's principal,
+`plugin:<name>`. The first argument is a new frozen object of SDK type
+`CallInfo` with one field, `caller`. The plugin name rule excludes colons.
+
+Core binds the caller when it creates the frozen handle. The method name,
+arguments, and receiver cannot change that binding. If a provider makes a
+scope call with its own handle, core stamps the caller bound to that handle.
+
+`handle.as("alice")` returns a new handle for the same scope with caller
+`plugin:<name>:alice`. Chaining `.as()` adds more levels. Each call appends
+a colon and the given non-empty string, including any colons in that string.
+Core only builds and passes the principal string.
