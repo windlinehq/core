@@ -15,9 +15,8 @@ folder. An explicit `home` option takes precedence over the environment variable
 It creates an empty `config.toml` at the home root if the file is missing and
 never overwrites an existing one.
 
-`ensurePluginDataDir` creates `data/<plugin-name>/` for a plugin. Calling it
-when a plugin is installed or registered is planned for section 2 of the
-checklist and is not wired yet. Core never reads or writes inside that
+`ensurePluginDataDir` creates `data/<plugin-name>/` for a plugin. Core calls it
+when a plugin is registered at start. Core never reads or writes inside that
 directory.
 
 Use a separate home for each agent instance. Back up an instance by copying its
