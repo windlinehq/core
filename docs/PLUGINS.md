@@ -17,7 +17,9 @@ Each manifest is a JSON object with these fields.
   Scope names start with a lowercase letter and use lowercase letters, digits,
   and hyphens. Versions are positive decimal integers without leading zeros.
   A plugin cannot require or want a scope and version it provides itself.
-- `hooks` and `permissions` list non-empty strings. Core stores them as declared.
+- `hooks` lists keys like `example@1:ExampleEvent`. The first colon separates a
+  valid scope ref from a non-empty event name.
+- `permissions` lists non-empty strings. Core stores them as declared.
 - `config` is an optional JSON object for the plugin's config schema. Core
   stores it as declared.
 
@@ -30,8 +32,8 @@ Core checks all manifests and entry files, then checks scope cardinality before
 creating `data/<name>/` for each valid plugin. Core imports each eligible entry in
 the core process. The entry module exports an object with an `init(context)`
 method as its default export. Core awaits `init`. The context contains `name`,
-`dataDir`, `missingWantedScopes`, and `scope(ref)`. Plugin authors can import
-the types from `@windline/sdk`.
+`dataDir`, `missingWantedScopes`, `scope(ref)`, and `emit(ref, event, data, run?)`.
+Plugin authors can import the types from `@windline/sdk`.
 
 A plugin is eligible once every required scope has a started provider for its
 exact name and version. Core starts eligible plugins in plugin name order. Each
@@ -42,8 +44,8 @@ no started provider when `init` runs.
 When no further plugin can start, core rejects each remaining plugin and lists
 its missing required scopes. This includes cycles that have no started provider
 for a required scope. Core also reports errors in manifests, data directory
-creation, imports, scope implementations, and `init`, then continues starting
-eligible plugins.
+creation, imports, scope implementations, hook declarations, and `init`, then
+continues starting eligible plugins.
 
 `startCore({ home, log })` returns the resolved `home`, started `plugins` with
 their manifests and data paths, and `rejected` plugins with their names and
@@ -113,3 +115,32 @@ scope call with its own handle, core stamps the caller bound to that handle.
 `plugin:<name>:alice`. Chaining `.as()` adds more levels. Each call appends
 a colon and the given non-empty string, including any colons in that string.
 Core only builds and passes the principal string.
+
+## Events and hooks (provisional)
+
+`context.emit(ref, event, data, run?)` rejects unless the calling plugin has
+started and provides that exact ref. Event names are opaque non-empty strings.
+Core routes by exact ref and event name. It passes `data` by reference without
+reading, copying, freezing, or changing it.
+
+`PluginDefinition.hooks` maps declared own keys to objects with optional own
+`pre` and `end` functions. Core checks for an exact match with the manifest
+after import and before `init`. Hooks register after a successful `init`.
+A hook needs no `require` or `want` entry for its scope.
+
+Core uses the hooks registered when `emit` starts. It starts all matching pre
+hooks before waiting for them, with no priority. Each gets the same envelope
+with `scope`, `event`, `emitter`, and `data`.
+Returning `{ cancel: true, reason? }` skips `run` after all pre hooks finish.
+The optional `reason` is a string. If no hook cancels, core awaits
+`run(envelope)` if supplied. How concurrent pre edits combine is open.
+
+Core starts all matching end hooks before waiting for them. They get
+`{ envelope, cancelled, cancels, result? }`. Core stamps `emitter` and each
+`by` with `plugin:<name>`. The envelope and entries with `by` are frozen and
+have no prototype. `emit` resolves with `{ cancelled, cancels, result, errors }`.
+The `cancels` and `errors` lists are sorted by principal.
+
+A pre failure cancels with the error message as its reason. An end failure
+adds `{ by, message }` to `errors`. A run failure puts its message in `runError`
+for end hooks, then `emit` rejects with the original error after they finish.
