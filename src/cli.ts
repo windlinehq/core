@@ -4,6 +4,7 @@ import { findConfigSlice, readConfig } from "./config";
 import { errorMessage } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
+import { installPlugin, parsePluginSource } from "./plugin-install";
 
 const usage = `Usage
   windline home
@@ -11,6 +12,7 @@ const usage = `Usage
   windline config show [plugin]
   windline config validate
   windline plugin list
+  windline plugin install <source>
   windline schema [plugin]
   windline --help`;
 const schemaNotice = "Config schema validation is unavailable.";
@@ -28,7 +30,8 @@ export async function runCli(
   }
 
   const validate = command === "config" && second === "validate" && count === 2;
-  const valid = (command === "home" && count === 1) || validate ||
+  const install = command === "plugin" && second === "install" && third !== undefined && count === 3;
+  const valid = (command === "home" && count === 1) || validate || install ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
     (command === "plugin" && second === "list" && count === 2) ||
@@ -39,6 +42,7 @@ export async function runCli(
   }
 
   try {
+    const repo = install ? parsePluginSource(third) : undefined;
     const home = resolveHome(options);
     const directory = await stat(home).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") {
@@ -74,6 +78,11 @@ export async function runCli(
     }
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
+    if (repo !== undefined) {
+      const name = await installPlugin(home, repo);
+      io.out(`Installed plugin ${JSON.stringify(name)}.`);
+      return 0;
+    }
     const folders = await listPluginFolders(home);
     if (command === "plugin") {
       for (const folder of folders) {

@@ -283,8 +283,10 @@ test("prints help to stdout and usage errors to stderr", async () => {
     expect(help.code).toBe(0);
     expect(help.err).toEqual([]);
     expect(help.out[0]).toContain("windline config show [plugin]");
+    expect(help.out[0]).toContain("windline plugin install <source>");
     for (const args of [[], ["unknown"], ["config"], ["plugin"], ["config", "unknown"], ["home", "extra"],
-      ["config", "show", "ready", "extra"], ["schema", "ready", "extra"], ["plugin", "list", "extra"]]) {
+      ["config", "show", "ready", "extra"], ["schema", "ready", "extra"], ["plugin", "list", "extra"],
+      ["plugin", "install"], ["plugin", "install", "source", "extra"]]) {
       expect(await runReadOnly(args, home)).toEqual({ code: 2, out: [], err: help.out });
     }
     expect(await runReadOnly(["--help"], home, { home: join(home, "missing") })).toEqual(help);

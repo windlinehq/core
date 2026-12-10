@@ -4,6 +4,7 @@ import type { PluginManifest, ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
 
 const scopeRefPattern = /^[a-z][a-z0-9-]*@[1-9][0-9]*$/;
+export const pluginStagingPrefix = ".install-";
 
 function isInside(directory: string, path: string): boolean {
   const fromDirectory = relative(directory, path);
@@ -17,19 +18,31 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 export async function listPluginFolders(home: string): Promise<string[]> {
   const entries = await readdir(join(home, "plugins"), { withFileTypes: true });
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  return entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith(pluginStagingPrefix))
+    .map((entry) => entry.name).sort();
 }
 
-export async function readPluginManifest(home: string, folder: string) {
+export function readPluginManifest(home: string, folder: string) {
+  return readManifest(home, folder, true);
+}
+
+export function readStagedPluginManifest(home: string, folder: string) {
+  return readManifest(home, folder, false);
+}
+
+async function readManifest(home: string, folder: string, matchFolderName: boolean) {
   function invalid(field: string, reason: string): never {
     throw new Error(`Plugin folder ${JSON.stringify(folder)}, field ${JSON.stringify(field)}. ${reason}`);
   }
 
-  try {
-    pluginDataDir(home, folder);
-  } catch (error) {
-    invalid("name", (error as Error).message);
+  function checkName(name: string) {
+    try {
+      pluginDataDir(home, name);
+    } catch (error) {
+      invalid("name", (error as Error).message);
+    }
   }
+  checkName(folder);
 
   const directory = resolve(home, "plugins", folder);
   const path = join(directory, "windline.json");
@@ -56,7 +69,8 @@ export async function readPluginManifest(home: string, folder: string) {
   const { name, entry, config } = fields;
   const entryExtensions = [".ts", ".js"];
   if (typeof name !== "string") invalid("name", "Expected a string.");
-  if (name !== folder) invalid("name", "Must match the plugin folder name.");
+  if (matchFolderName && name !== folder) invalid("name", "Must match the plugin folder name.");
+  if (!matchFolderName) checkName(name);
   if (typeof entry !== "string" || win32.parse(entry).root || !entryExtensions.includes(extname(entry))) {
     invalid("entry", "Expected a relative path to a .ts or .js file.");
   }
