@@ -20,9 +20,9 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 ## 1. The `~/.windline` home
 
 - [x] **Resolve the Windline home** (default `~/.windline`, overridable for tests). *Acceptance:* core and the CLI use one home path; `/opt/windline` is not used anywhere.
-- [x] **Lay out the home as self-contained:** `core/`, `plugins/`, plus data. *Acceptance:* a fresh agent instance is a fresh home; copying the folder backs it up, deleting it leaves nothing elsewhere. **(Open #3)**
-- [x] **Decide where `config.toml` and plugin data live** inside the home. *Acceptance:* the layout is documented and core creates the missing directories on first boot. **(Open #3)**
-- [x] **Give each plugin its own data directory** under the home, and never read or write it from core. *Acceptance:* plugin data is reachable only through the plugin that owns it. **(Open #3)**
+- [x] **Lay out the home as self-contained:** `core/`, `plugins/`, plus data. *Acceptance:* a fresh agent instance is a fresh home; copying the folder backs it up, deleting it leaves nothing elsewhere.
+- [x] **Decide where `config.toml` and plugin data live** inside the home. *Acceptance:* the layout is documented and core creates the missing directories on first boot.
+- [x] **Give each plugin its own data directory** under the home, and never read or write it from core. *Acceptance:* plugin data is reachable only through the plugin that owns it.
 
 ## 2. Plugin loading and manifest
 
@@ -66,7 +66,7 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 7. Config (`config.toml`) and logger
 
-- [ ] **Own one `config.toml`** (core and the CLI). *Acceptance:* there is a single config file in the home, with one slice per plugin. **(Open #3)**
+- [ ] **Own one `config.toml`** (core and the CLI). *Acceptance:* there is a single config file in the home, with one slice per plugin.
 - [ ] **Hand each plugin its own config slice.** *Acceptance:* a plugin gets only its slice, and core never treats other plugin state as config.
 - [ ] **Validate slices against each plugin's config schema at boot.** *Acceptance:* an invalid slice is reported with the plugin name and the offending key; a valid one passes.
 - [ ] **Expose schemas so agents can see what's editable.** *Acceptance:* the schema for every loaded plugin is readable through core or the CLI.
@@ -118,7 +118,7 @@ Numbered as in [ARCHITECTURE.md §16](./ARCHITECTURE.md#16-open-questions).
 
 1. **Hot reload.** Is hot reload wanted, or is v2 restart-only? The lifecycle `load → ready → reload → unload` (restart-only first) was a proposal. Affects section 6.
 2. **Crash and hang handling.** How crashes and hangs of in-process plugins are isolated, and what core does about a hung plugin. Affects section 6.
-3. **Install script and the home folder.** How `install.sh` and `windline plugin install` target `~/.windline`, and the exact layout under it, including where `config.toml` and plugin data live. Affects sections 1, 7 and 9.
+3. **Install script and the home folder.** How `install.sh` and `windline plugin install` target `~/.windline`. The layout under the home is decided: `config.toml` is at the home root and is created empty if missing, and each plugin gets `data/<plugin>/`. Affects section 9.
 8. **Permission details.** Wildcard semantics (single segment versus `**`), approve-once versus approve-always, and the exact request-merge rule are proposals. Affects the manifest-grant item in section 2 (owned by `iam`).
 10. **Principal log tagging.** Whether log lines are tagged with the acting principal (proposal). Affects section 7.
 

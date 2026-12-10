@@ -485,7 +485,7 @@ The furthest v1 got was a **Settings scope**. Every plugin with config provided 
 (+ data)
 ```
 
-> The listing shows only what the notes name (`~/.windline/core`, `~/.windline/plugins`, and data). Where `config.toml` and data live inside the home is not specified.
+> The layout under the home is decided: `config.toml` sits at the home root and is created empty if it is missing, and each plugin gets its own `data/<plugin>/` directory. See [HOME_LAYOUT.md](./HOME_LAYOUT.md).
 
 ### One home per agent
 
@@ -575,7 +575,7 @@ These are unresolved in the notes and are not decided in this doc.
 
 1. **Hot reload.** Is hot reload wanted, or is v2 restart-only? The notes describe reload as desirable but hard because scopes initialize once, and the lifecycle (`load → ready → reload → unload`, restart-only first) was a proposal.
 2. **Crash and hang handling.** Core "tries to survive", and a sole-provider crash can take down plugins that require its scope. How crashes and hangs of in-process plugins are isolated or handled is not defined.
-3. **Install script and the home folder.** How `install.sh` and `windline plugin install` target `~/.windline`, and what the exact layout under it is (including where `config.toml` and plugin data live).
+3. **Install script and the home folder.** How `install.sh` and `windline plugin install` target `~/.windline`. The layout under the home is decided: `config.toml` is at the home root and is created empty if missing, and each plugin gets `data/<plugin>/`.
 4. **UI scope shape.** None of the three UI proposals (typed component vocabulary, sandboxed escape hatch, live view with short-lived tokens) is adopted, and the problem of type-safe dynamic UI that doesn't favor the official UI is open.
 5. **Data portability on provider swap.** Whether to add the proposed optional, versioned export capability to the agent scope.
 6. **Native tools in harnesses.** Whether the inference manifest should declare native tools and whether they can be disabled (proposal only).
