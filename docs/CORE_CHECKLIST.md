@@ -36,11 +36,11 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 3. Scope registry and matching
 
-- [ ] **Build the scope registry:** providers and consumers keyed by scope name and version (`agent@1`). *Acceptance:* core can list providers and consumers for any scope.
-- [ ] **Read scope metadata, including cardinality, before loading a provider.** *Acceptance:* cardinality comes from SDK metadata and is checked before the provider initializes.
+- [x] **Build the scope registry:** providers and consumers keyed by scope name and version (`agent@1`). *Acceptance:* core can list providers and consumers for any scope.
+- [x] **Read scope metadata, including cardinality, before loading a provider.** *Acceptance:* cardinality comes from SDK metadata and is checked before the provider initializes.
 - [ ] **Enforce cardinality.** *Acceptance:* with a single-provider scope like `agent`, a second provider is disabled (not loaded). If priority or ordering can't pick one provider, boot fails with an error naming both. **(Open: how provider priority/order is declared isn't specified.)**
-- [ ] **Wire consumers to providers.** *Acceptance:* a consumer that requires a scope gets a handle to the provider, and calls go through core's dispatch.
-- [ ] **Support scope versions and the adapter pattern.** *Acceptance:* a provider serving `agent@2` can also serve `agent@1` through its own internal adapter class, with no extra scope hop in core.
+- [x] **Wire consumers to providers.** *Acceptance:* a consumer that requires a scope gets a handle to the provider, and calls go through core's dispatch.
+- [x] **Support scope versions and the adapter pattern.** *Acceptance:* a provider serving `agent@2` can also serve `agent@1` through its own internal adapter class, with no extra scope hop in core.
 
 ## 4. Caller identity stamping
 
