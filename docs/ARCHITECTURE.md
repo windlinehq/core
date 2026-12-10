@@ -1,6 +1,6 @@
 # Windline v2 Architecture
 
-> **Status:** Draft, built only from the Windline v2 interview notes (Dec 4–6, 2026).
+> **Status:** Draft (Dec 4–6, 2026).
 > **Conventions used in this doc:**
 > - **Decision** means the maintainer decided it.
 > - **Proposal** means it was suggested during the interview and not yet adopted. Proposals are not part of the design until confirmed.
