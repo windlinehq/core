@@ -58,8 +58,9 @@ Core and the CLI own the home root's `config.toml`. Core creates the file empty
 if missing, then reads it once at startup with `Bun.TOML.parse`. For example,
 `[example-plugin]` starts the table for `example-plugin`. An empty file supplies
 no slices. Core skips top-level values that are not tables and tables for
-plugins that are not installed. A parse error stops startup before plugin
-imports or `init`. The error includes `config.toml` and the parser message.
+plugins that are not installed. Files over 1 MiB are rejected before parsing.
+A parse error stops startup before plugin imports or `init`. The error includes
+`config.toml` and the parser message.
 Core leaves the file contents as written.
 
 `context.config` is a deep frozen copy of the plugin's table, or an empty frozen
