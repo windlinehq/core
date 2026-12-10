@@ -66,11 +66,11 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 7. Config (`config.toml`) and logger
 
-- [ ] **Own one `config.toml`** (core and the CLI). *Acceptance:* there is a single config file in the home, with one slice per plugin.
-- [ ] **Hand each plugin its own config slice.** *Acceptance:* a plugin gets only its slice, and core never treats other plugin state as config.
+- [x] **Own one `config.toml`** (core and the CLI). *Acceptance:* there is a single config file in the home, with one slice per plugin.
+- [x] **Hand each plugin its own config slice.** *Acceptance:* a plugin gets only its slice, and core never treats other plugin state as config.
 - [ ] **Validate slices against each plugin's config schema at boot.** *Acceptance:* an invalid slice is reported with the plugin name and the offending key; a valid one passes.
-- [ ] **Expose schemas so agents can see what's editable.** *Acceptance:* the schema for every loaded plugin is readable through core or the CLI.
-- [ ] **Provide a logger as a shared utility**, the same way config is. *Acceptance:* each plugin gets a logger, and lines identify the plugin.
+- [x] **Expose schemas so agents can see what's editable.** *Acceptance:* the schema for every loaded plugin is readable through core or the CLI.
+- [x] **Provide a logger as a shared utility**, the same way config is. *Acceptance:* each plugin gets a logger, and lines identify the plugin.
 - [ ] **(Proposal)** Tag log lines with the acting principal (for example `plugin:windline-github:alice did X`). *Acceptance:* if adopted, every line carries the stamped caller. **(Open #10)**
 
 ## 8. Principals, IAM and the approval queue: core's boundary
