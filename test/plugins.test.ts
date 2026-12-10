@@ -1,0 +1,178 @@
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { startCore } from "@windline/core";
+import { withTempHome, writePlugin } from "./plugin-fixtures";
+
+test("loads a TypeScript plugin in core's process and registers all its scopes", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "example", { provides: ["first@1", "second@2"] }, `
+      import { writeFile } from "node:fs/promises";
+      import { join } from "node:path";
+
+      export default {
+        async init(context: { dataDir: string }) {
+          await writeFile(join(context.dataDir, "init.json"), JSON.stringify({ pid: process.pid, context }));
+        },
+      };
+    `);
+
+    const core = await startCore({ home });
+    const dataDir = join(home, "data", "example");
+    expect(core.home).toBe(home);
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["example"]);
+    expect(core.plugins[0].dataDir).toBe(dataDir);
+    expect(core.rejected).toEqual([]);
+    expect(core.providers("first@1")).toEqual(["example"]);
+    expect(core.providers("second@2")).toEqual(["example"]);
+    expect(core.providers("second@1")).toEqual([]);
+    expect(JSON.parse(await readFile(join(dataDir, "init.json"), "utf8"))).toEqual({
+      pid: process.pid,
+      context: { name: "example", dataDir, missingWantedScopes: [] },
+    });
+  });
+});
+
+test("logs a missing entry before importing a valid plugin", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "active", {}, `
+      import { writeFile } from "node:fs/promises";
+      await writeFile(new URL("../../data/active/imported", import.meta.url), "imported");
+      export default { init() {} };
+    `);
+    const missing = await writePlugin(home, "missing");
+    await rm(join(missing, "main.ts"));
+
+    const marker = join(home, "data", "active", "imported");
+    const logs: string[] = [];
+    const core = await startCore({
+      home,
+      log(message) {
+        expect(existsSync(marker)).toBe(false);
+        logs.push(message);
+      },
+    });
+
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["active"]);
+    expect(core.rejected).toEqual([{
+      name: "missing",
+      reason: 'Plugin folder "missing", field "entry". Entry file is missing.',
+    }]);
+    expect(logs).toEqual([`Plugin "missing" rejected. ${core.rejected[0].reason}`]);
+    expect(existsSync(marker)).toBe(true);
+    expect(existsSync(join(home, "data", "missing"))).toBe(false);
+  });
+});
+
+test("registers valid plugins and skips missing required scopes transitively", async () => {
+  await withTempHome(async (home) => {
+    const blocked = 'throw new Error("Blocked plugin was imported.");';
+    await writePlugin(home, "blocked", { provides: ["feature@1"], require: ["base@1"] }, blocked);
+    await writePlugin(home, "consumer", { require: ["feature@1"] }, blocked);
+    await writePlugin(home, "provider", { provides: ["base@2"] }, `
+      import { stat } from "node:fs/promises";
+      export default {
+        async init() {
+          await stat(new URL("../../data/blocked", import.meta.url));
+          await stat(new URL("../../data/consumer", import.meta.url));
+        },
+      };
+    `);
+
+    const core = await startCore({ home, log() {} });
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["provider"]);
+    expect(core.rejected).toEqual([
+      { name: "blocked", reason: "No started provider for required scopes base@1." },
+      { name: "consumer", reason: "No started provider for required scopes feature@1." },
+    ]);
+    expect((await stat(join(home, "data", "blocked"))).isDirectory()).toBe(true);
+    expect(core.providers("feature@1")).toEqual([]);
+  });
+});
+
+test("starts required providers first and reports wanted scopes missing at init", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "z-provider", { provides: ["feature@1"] });
+    await writePlugin(home, "y-provider", { provides: ["feature@1", "available@1"] });
+    await writePlugin(home, "a-consumer", {
+      require: ["feature@1"],
+      want: ["available@1", "absent@1", "later@1"],
+    }, `
+      import { writeFile } from "node:fs/promises";
+      import { join } from "node:path";
+      export default {
+        init({ dataDir, missingWantedScopes }: { dataDir: string; missingWantedScopes: string[] }) {
+          return writeFile(join(dataDir, "wanted.json"), JSON.stringify(missingWantedScopes));
+        },
+      };
+    `);
+    await writePlugin(home, "z-later", { provides: ["later@1"] });
+
+    const core = await startCore({ home });
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual([
+      "y-provider", "a-consumer", "z-later", "z-provider",
+    ]);
+    expect(core.rejected).toEqual([]);
+    expect(core.providers("feature@1")).toEqual(["y-provider", "z-provider"]);
+    expect(JSON.parse(await readFile(join(home, "data", "a-consumer", "wanted.json"), "utf8"))).toEqual([
+      "absent@1", "later@1",
+    ]);
+  });
+});
+
+test("skips plugins with a required scope cycle", async () => {
+  await withTempHome(async (home) => {
+    const blocked = 'throw new Error("Blocked plugin was imported.");';
+    await writePlugin(home, "first", { provides: ["first@1"], require: ["second@1"] }, blocked);
+    await writePlugin(home, "second", { provides: ["second@1"], require: ["first@1"] }, blocked);
+
+    const core = await startCore({ home, log() {} });
+    expect(core.plugins).toEqual([]);
+    expect(core.rejected).toEqual([
+      { name: "first", reason: "No started provider for required scopes second@1." },
+      { name: "second", reason: "No started provider for required scopes first@1." },
+    ]);
+  });
+});
+
+test("isolates import and init failures and skips their dependents", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "a-import", {}, 'throw new Error("Import failed.");');
+    await writePlugin(home, "b-export", {}, "export default {};");
+    await writePlugin(home, "c-init", { provides: ["feature@1"] }, `
+      export default { async init() { throw new Error("Init failed."); } };
+    `);
+    await writePlugin(home, "d-consumer", { require: ["feature@1"] });
+    await writePlugin(home, "e-active", { entry: "main.js" });
+
+    const logs: string[] = [];
+    const core = await startCore({ home, log: (message) => logs.push(message) });
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["e-active"]);
+    expect(core.rejected).toEqual([
+      { name: "a-import", reason: "Plugin failed to start. Import failed." },
+      { name: "b-export", reason: "Plugin failed to start. Entry module must default export an object with an init function." },
+      { name: "c-init", reason: "Plugin failed to start. Init failed." },
+      { name: "d-consumer", reason: "No started provider for required scopes feature@1." },
+    ]);
+    expect(logs).toEqual(core.rejected.map(({ name, reason }) => `Plugin "${name}" rejected. ${reason}`));
+    expect(core.providers("feature@1")).toEqual([]);
+  });
+});
+
+test("skips a plugin whose data directory cannot be created", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "a-blocked", {}, 'throw new Error("Blocked plugin was imported.");');
+    await writePlugin(home, "b-active");
+    const data = join(home, "data");
+    await mkdir(data);
+    await writeFile(join(data, "a-blocked"), "existing file");
+
+    const core = await startCore({ home, log() {} });
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["b-active"]);
+    expect(core.rejected).toHaveLength(1);
+    expect(core.rejected[0].name).toBe("a-blocked");
+    expect(core.rejected[0].reason).toContain("Cannot create the data directory.");
+    expect(await readFile(join(data, "a-blocked"), "utf8")).toBe("existing file");
+  });
+});
