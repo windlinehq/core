@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -9,6 +9,12 @@ export function resolveHome(options: { home?: string } = {}): string {
 export async function ensureHome(home: string): Promise<void> {
   for (const directory of ["core", "plugins", "data"]) {
     await mkdir(join(home, directory), { recursive: true });
+  }
+
+  try {
+    await writeFile(join(home, "config.toml"), "", { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 }
 

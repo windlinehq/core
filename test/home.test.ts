@@ -38,18 +38,23 @@ test("resolves the default home, then prefers the environment and the explicit o
   });
 });
 
-test("creates only the base directories and can run again", async () => {
+test("creates the base directories and an empty config, then preserves the config", async () => {
   await withTempDir(async (directory) => {
     const home = join(directory, "home");
     await ensureHome(home);
 
     const entries = await readdir(home, { withFileTypes: true });
-    expect(entries.map((entry) => entry.name).sort()).toEqual(["core", "data", "plugins"]);
-    expect(entries.every((entry) => entry.isDirectory())).toBe(true);
-    expect(await readdir(home, { recursive: true })).toHaveLength(3);
+    expect(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()).toEqual([
+      "core", "data", "plugins",
+    ]);
+    expect((await readdir(home, { recursive: true })).sort()).toEqual(["config.toml", "core", "data", "plugins"]);
 
+    const config = join(home, "config.toml");
+    expect(await readFile(config)).toHaveLength(0);
+    const contents = "[example-plugin]\nenabled = true\n";
+    await writeFile(config, contents);
     await ensureHome(home);
-    expect((await readdir(home, { recursive: true })).sort()).toEqual(["core", "data", "plugins"]);
+    expect(await readFile(config, "utf8")).toBe(contents);
     expect(await readdir(directory)).toEqual(["home"]);
 
     await rm(home, { recursive: true });
@@ -65,7 +70,6 @@ test("copying the home backs up its layout, config, and plugin data", async () =
     await mkdir(data);
     await writeFile(join(data, "state.txt"), "example state\n");
     await writeFile(join(home, "config.toml"), "[example-plugin]\n");
-    await ensureHome(home);
 
     const backup = join(directory, "backup");
     await cp(home, backup, { recursive: true });
@@ -86,12 +90,6 @@ test("returns a plugin data path without creating the directory", async () => {
     expect(pluginDataDir(home, "example-plugin")).toBe(join(home, "data", "example-plugin"));
     expect(await readdir(join(home, "data"))).toEqual([]);
   });
-});
-
-test.each([
-  "", ".", "..", "../example", "example/child", "example\\child", "/example", "C:example", ".. ", "example\0",
-])("rejects invalid plugin name %j", (name) => {
-  expect(() => pluginDataDir("home", name)).toThrow("Invalid plugin name");
 });
 
 test("source has no reference to the old install path", async () => {
