@@ -14,6 +14,14 @@ const configText = [
   'label = "example"',
   "date = 2000-01-02",
   "[uninstalled]",
+  '[".."]',
+  'label = "dot"',
+  "[constructor]",
+  'label = "constructor"',
+  "[__proto__]",
+  'label = "proto"',
+  '["slash/name"]',
+  'label = "slash"',
 ].join("\r\n");
 const schemaNotice = "Config schema validation is unavailable.";
 const manifestError = 'Plugin folder "invalid", field "name". Must match the plugin folder name.';
@@ -91,16 +99,55 @@ test("shows config text as written and prints a named table as JSON", async () =
     expect(await runReadOnly(["config", "show", "uninstalled"], home)).toEqual({
       code: 0, out: ["{}"], err: [],
     });
+    for (const [name, label] of [["..", "dot"], ["constructor", "constructor"], ["__proto__", "proto"], ["slash/name", "slash"]]) {
+      expect(await runReadOnly(["config", "show", name], home)).toEqual({
+        code: 0, out: [JSON.stringify({ label }, null, 2)], err: [],
+      });
+    }
   });
 });
 
 test("rejects config slice names without a table", async () => {
   await withCliHome(async (home) => {
-    for (const name of ["unknown", "scalar", "constructor"]) {
+    for (const name of ["unknown", "scalar"]) {
       expect(await runReadOnly(["config", "show", name], home)).toEqual({
         code: 1, out: [], err: [`No config table for plugin ${JSON.stringify(name)}.`],
       });
     }
+  });
+});
+
+test("treats plugin arguments as names and safely prints unusual folder names", async () => {
+  await withCliHome(async (home) => {
+    await writePlugin(home, "constructor", { config: schema });
+    await writePlugin(home, "__proto__", { config: schema });
+    await writePlugin(home, "odd\nname", { config: schema });
+
+    for (const name of ["..", "slash/name"]) {
+      expect(await runReadOnly(["schema", name], home)).toEqual({
+        code: 1, out: [], err: [`Unknown plugin ${JSON.stringify(name)}.`],
+      });
+    }
+    expect(await runReadOnly(["schema", "constructor"], home)).toEqual({
+      code: 0, out: [JSON.stringify(schema, null, 2)], err: [],
+    });
+    expect(await runReadOnly(["schema", "__proto__"], home)).toEqual({
+      code: 0, out: [JSON.stringify(schema, null, 2)], err: [],
+    });
+
+    const listed = await runReadOnly(["plugin", "list"], home);
+    expect(listed.code).toBe(0);
+    expect(listed.out).toContain('"odd\\nname" ok');
+    expect(listed.out.every((line) => !/[\r\n\t]/.test(line))).toBe(true);
+
+    const schemas = await runReadOnly(["schema"], home);
+    expect(schemas.code).toBe(0);
+    const parsed = JSON.parse(schemas.out[0]);
+    expect(Object.keys(parsed)).toEqual(["__proto__", "constructor", "odd\nname", "ready"]);
+    expect(Object.getOwnPropertyDescriptor(parsed, "__proto__")?.value).toEqual(schema);
+    expect(parsed.constructor).toEqual(schema);
+    expect(parsed["odd\nname"]).toEqual(schema);
+    expect(parsed.ready).toEqual(schema);
   });
 });
 
@@ -148,6 +195,23 @@ test("prints declared schemas from valid manifests without importing plugins", a
       code: 0, out: [JSON.stringify(schema, null, 2)], err: [],
     });
     expect(existsSync(join(pluginDir, "imported"))).toBe(false);
+  });
+});
+
+test("does not run a throwing plugin entry reached through a symlink", async () => {
+  await withCliHome(async (home) => {
+    const pluginDir = await writePlugin(home, "throwing", { config: schema }, `
+      import { writeFile } from "node:fs/promises";
+      await writeFile(new URL("./marker", import.meta.url), "ran");
+      throw new Error("plugin entry ran");
+    `);
+    await rename(join(pluginDir, "main.ts"), join(pluginDir, "target.ts"));
+    await symlink("target.ts", join(pluginDir, "main.ts"));
+
+    expect(await runReadOnly(["schema", "throwing"], home)).toEqual({
+      code: 0, out: [JSON.stringify(schema, null, 2)], err: [],
+    });
+    expect(existsSync(join(pluginDir, "marker"))).toBe(false);
   });
 });
 
