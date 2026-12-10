@@ -14,8 +14,8 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 0. Repo setup
 
-- [ ] **Bun + TypeScript project** in `windlinehq/core`. *Acceptance:* `bun install` and `bun test` run clean on an empty test suite.
-- [ ] **Depend on `@windline/sdk` for scope shapes**, don't redefine them in core. *Acceptance:* core imports scope metadata types from the SDK; no scope definitions live in core.
+- [x] **Bun + TypeScript project** in `windlinehq/core`. *Acceptance:* `bun install` and `bun test` run clean on an empty test suite.
+- [x] **Depend on `@windline/sdk` for scope shapes**, don't redefine them in core. *Acceptance:* core imports scope metadata types from the SDK; no scope definitions live in core.
 - [ ] **Write down core's non-goals** in the README. *Acceptance:* it lists no HTTP, no networking, no session storage, no reading of event contents, no scheduling/channels/UI, and no permission logic.
 
 ## 1. The `~/.windline` home
