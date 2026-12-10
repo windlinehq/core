@@ -6,5 +6,5 @@
     "strict": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "test"]
+  "include": ["bin", "src", "test"]
 }

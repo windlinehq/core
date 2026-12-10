@@ -4,6 +4,9 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": "./src/index.ts",
+  "bin": {
+    "windline": "./bin/windline.ts"
+  },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit"
