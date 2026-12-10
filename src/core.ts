@@ -1,4 +1,4 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ConfigRecord, PluginDefinition, ScopeRef } from "@windline/sdk";
@@ -18,6 +18,7 @@ type PluginReport = { name: string; reason: string };
 
 const NativeError = Error;
 const NativeTypeError = TypeError;
+const MAX_CONFIG_BYTES = 1024 * 1024;
 const jsonStringify = JSON.stringify;
 const objectCreate = Object.create;
 const objectFreeze = Object.freeze;
@@ -69,7 +70,25 @@ function readUnload(definition: PluginDefinition): StartedPlugin["unload"] {
 export async function startCore(options: { home?: string; log?: (message: string) => void } = {}) {
   const home = resolveHome(options);
   await ensureHome(home);
-  const configBytes = await readFile(join(home, "config.toml"));
+  const configPath = join(home, "config.toml");
+  let configSize: number;
+  try {
+    configSize = (await stat(configPath)).size;
+  } catch (error) {
+    throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
+  }
+  if (configSize > MAX_CONFIG_BYTES) {
+    throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
+  }
+  let configBytes: Buffer;
+  try {
+    configBytes = await readFile(configPath);
+  } catch (error) {
+    throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
+  }
+  if (configBytes.byteLength > MAX_CONFIG_BYTES) {
+    throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
+  }
   let config: object;
   try {
     config = parseToml(configBytes);
@@ -94,7 +113,7 @@ export async function startCore(options: { home?: string; log?: (message: string
 
   function reject(name: string, reason: string) {
     rejected.push({ name, reason });
-    log(`Plugin ${jsonStringify(name)} rejected. ${reason}`);
+    logSafely(`Plugin ${jsonStringify(name)} rejected. ${reason}`);
   }
 
   function unloadInOrder(plugins: StartedPlugin[], reports: PluginReport[] = []): Promise<void> {
@@ -118,7 +137,10 @@ export async function startCore(options: { home?: string; log?: (message: string
   }
 
   function logLifecycle(message: string) {
-    // Keep unloading even if the supplied log callback throws.
+    logSafely(message);
+  }
+
+  function logSafely(message: string) {
     try { log(message); } catch {}
   }
 
