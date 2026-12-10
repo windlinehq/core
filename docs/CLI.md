@@ -35,12 +35,14 @@ is no next header, the key goes at the end of the file. New tables go at the
 end of the file too. Inserted lines use the file's first line ending, or LF if
 the file has none.
 
-The commands refuse an edit if the target uses a quoted or dotted key, spans
-multiple lines, or is defined through a dotted table, an array table, or an
-inline table. They also refuse input values with line breaks or trailing
-comments, unparseable TOML (including duplicate definitions), symlinked files,
-and edits that exceed 1 MiB or change another setting. Existing config files
-over 1 MiB are rejected. Edits replace the file atomically and keep its mode.
+An existing plugin table needs its own `[plugin]` header. The commands refuse
+edits through dotted tables or keys, array tables, and inline tables. They also
+refuse quoted target keys, values that span multiple lines, and input values
+with line breaks or trailing comments. They refuse unparseable TOML (including
+duplicate definitions), symlinked files, and edits that exceed 1 MiB or change
+another setting. Existing config files over 1 MiB are rejected. Edits replace
+the file atomically and keep its mode. If the process is killed before the
+replacement, a `.config-*` temporary file can remain.
 Core reads config once at startup, so changes take effect on the next core start.
 
 `plugin install` accepts `https://github.com/<owner>/<repo>` with or without
