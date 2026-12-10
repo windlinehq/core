@@ -20,10 +20,10 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 1. The `~/.windline` home
 
-- [ ] **Resolve the Windline home** (default `~/.windline`, overridable for tests). *Acceptance:* core and the CLI use one home path; `/opt/windline` is not used anywhere.
-- [ ] **Lay out the home as self-contained:** `core/`, `plugins/`, plus data. *Acceptance:* a fresh agent instance is a fresh home; copying the folder backs it up, deleting it leaves nothing elsewhere. **(Open #3)**
-- [ ] **Decide where `config.toml` and plugin data live** inside the home. *Acceptance:* the layout is documented and core creates the missing directories on first boot. **(Open #3)**
-- [ ] **Give each plugin its own data directory** under the home, and never read or write it from core. *Acceptance:* plugin data is reachable only through the plugin that owns it. **(Open #3)**
+- [x] **Resolve the Windline home** (default `~/.windline`, overridable for tests). *Acceptance:* core and the CLI use one home path; `/opt/windline` is not used anywhere.
+- [x] **Lay out the home as self-contained:** `core/`, `plugins/`, plus data. *Acceptance:* a fresh agent instance is a fresh home; copying the folder backs it up, deleting it leaves nothing elsewhere. **(Open #3)**
+- [x] **Decide where `config.toml` and plugin data live** inside the home. *Acceptance:* the layout is documented and core creates the missing directories on first boot. **(Open #3)**
+- [x] **Give each plugin its own data directory** under the home, and never read or write it from core. *Acceptance:* plugin data is reachable only through the plugin that owns it. **(Open #3)**
 
 ## 2. Plugin loading and manifest
 
