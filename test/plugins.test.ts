@@ -45,7 +45,7 @@ test("loads a TypeScript plugin in core's process and registers all its scopes",
     expect(core.providers("second@1")).toEqual([]);
     expect(JSON.parse(await readFile(join(dataDir, "init.json"), "utf8"))).toEqual({
       pid: process.pid,
-      context: { name: "example", dataDir, missingWantedScopes: [] },
+      context: { name: "example", dataDir, missingWantedScopes: [], config: {} },
     });
   });
 });
