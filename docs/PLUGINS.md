@@ -51,6 +51,46 @@ continues starting eligible plugins.
 their manifests and data paths, and `rejected` plugins with their names and
 reasons. `log` defaults to `console.error`.
 
+## Lifecycle and crashes (provisional)
+
+Load is the entry import. A plugin is ready after `init` succeeds. A plugin
+may declare `unload()` as an own function on its definition. Core awaits it
+with the definition as `this`.
+
+`await core.stop()` stops new emits and scope calls and unloads started
+plugins one at a time in reverse start order. Repeated calls return the same
+promise. Core logs unload failures and records `{ name, reason }` in
+`core.unloadErrors`. It continues with the next unload.
+
+Stop and start core again to apply plugin changes. Starting again in the same
+process rescans manifests and finds new entry paths. Restart the process to
+pick up edits to modules Bun already imported.
+
+Core handles errors from `init`, scope methods, hooks, `run`, and `unload`
+at each call. Core leaves process-wide error handlers to the host. A host can
+call `await core.crash(name, reason)` for a started plugin. Core records the
+crash in `core.crashed` as `{ name, reason }`, using the error message or
+reason string when available. Calls for a plugin that has already left the
+registry reject.
+
+Crash revokes the plugin's handles and removes its providers, consumers, and
+hooks before unload. A registry entry disappears once it has neither providers
+nor consumers. `core.plugins` lists the plugins still started. If a scope loses
+its last provider, core also takes down plugins that require that exact ref.
+After the first plugin, core takes down the first plugin by name among those
+that have lost a requirement until there are none left. Each dependent's report
+gives the lost scope and provider. Plugins that only want a lost scope
+keep running. Their calls to that ref reject while it has no provider.
+
+Crash and stop await unloads in order, including when their calls overlap.
+Each emit already in progress keeps its original hooks and principal stamps.
+
+### Questions for the owner
+
+- What triggers a refresh if v2 is restart-only?
+- How should the host attribute a stray error to a plugin and decide when to
+  call `crash`? How should core handle a hung plugin?
+
 ## Scopes (provisional)
 
 The SDK exports a read-only `scopes` catalog. Each entry has `name`, `version`,
