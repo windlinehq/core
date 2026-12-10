@@ -6,7 +6,15 @@ export interface ScopeMetadata {
   cardinality: Cardinality;
 }
 
+export const scopes: readonly Readonly<ScopeMetadata>[];
+
 export type ScopeRef = `${string}@${bigint}`;
+
+export type ScopeImplementation = Record<string, (...args: never[]) => unknown>;
+
+export interface ScopeHandle {
+  call(method: string, ...args: unknown[]): Promise<unknown>;
+}
 
 export interface PluginManifest {
   name: string;
@@ -23,8 +31,10 @@ export interface PluginContext {
   name: string;
   dataDir: string;
   missingWantedScopes: ScopeRef[];
+  scope(ref: ScopeRef): ScopeHandle;
 }
 
 export interface PluginDefinition {
   init(context: PluginContext): void | Promise<void>;
+  scopes?: Partial<Record<ScopeRef, ScopeImplementation>>;
 }
