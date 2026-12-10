@@ -4,7 +4,7 @@ import { formatGitBytes, GitProgressParser } from "./git-progress";
 import type { GitProgressEvent, GitProgressPhase } from "./git-progress";
 
 // Time git may go without forward progress before the clone is called stalled.
-export const STALL_WINDOW_MS = 60_000;
+export const STALL_WINDOW_MS = 120_000;
 const TERMINATION_GRACE_MS = 250;
 
 export interface CloneOptions {
