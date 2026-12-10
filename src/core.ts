@@ -9,11 +9,37 @@ import { checkScopeCardinality, createScopeRegistry, readScopeImplementations } 
 
 type ValidatedPlugin = Awaited<ReturnType<typeof readPluginManifest>>;
 type RegisteredPlugin = ValidatedPlugin & { dataDir: string };
+type StartedPlugin = Pick<RegisteredPlugin, "manifest" | "dataDir"> & {
+  deactivate: (message: string) => void;
+  unload: PluginDefinition["unload"];
+};
+type PluginReport = { name: string; reason: string };
+
+const NativeError = Error;
+const jsonStringify = JSON.stringify;
+const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const objectHasOwn = Object.hasOwn;
+const reflectApply = Reflect.apply;
+const clone = structuredClone;
 
 function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
+  try {
+    const message = (error as { message?: unknown } | null)?.message;
+    if (typeof message === "string") return message;
+  } catch {}
   return "Unknown error.";
+}
+
+function readUnload(definition: PluginDefinition): StartedPlugin["unload"] {
+  const property = objectGetOwnPropertyDescriptor(definition, "unload");
+  if (!property) return;
+  if (objectHasOwn(property, "value")) {
+    const { value } = property;
+    if (value === undefined) return;
+    if (typeof value === "function") return () => reflectApply(value, definition, []);
+  }
+  throw new NativeError("The unload field must be a function.");
 }
 
 export async function startCore(options: { home?: string; log?: (message: string) => void } = {}) {
@@ -21,14 +47,48 @@ export async function startCore(options: { home?: string; log?: (message: string
   await ensureHome(home);
 
   const log = options.log ?? console.error;
-  const plugins: Pick<RegisteredPlugin, "manifest" | "dataDir">[] = [];
-  const rejected: { name: string; reason: string }[] = [];
+  const started = new Map<string, StartedPlugin>();
+  const rejected: PluginReport[] = [];
+  const crashed: PluginReport[] = [];
+  const unloadErrors: PluginReport[] = [];
   const registry = createScopeRegistry();
   const events = createEventBus();
+  let stopped = false;
+  let stopPromise: Promise<void> | undefined;
+  let unloading = Promise.resolve();
+
+  function checkRunning() {
+    if (stopped) throw new NativeError("Core has stopped.");
+  }
 
   function reject(name: string, reason: string) {
     rejected.push({ name, reason });
-    log(`Plugin ${JSON.stringify(name)} rejected. ${reason}`);
+    log(`Plugin ${jsonStringify(name)} rejected. ${reason}`);
+  }
+
+  function unloadInOrder(plugins: StartedPlugin[], reports: PluginReport[] = []): Promise<void> {
+    const previous = unloading;
+    unloading = (async () => {
+      await previous;
+      for (const { name, reason } of reports) {
+        logLifecycle(`Plugin ${jsonStringify(name)} crashed. ${reason}`);
+      }
+      for (const { manifest: { name }, unload } of plugins) {
+        try {
+          await unload?.();
+        } catch (error) {
+          const reason = errorMessage(error);
+          unloadErrors.push({ name, reason });
+          logLifecycle(`Plugin ${jsonStringify(name)} failed to unload. ${reason}`);
+        }
+      }
+    })();
+    return unloading;
+  }
+
+  function logLifecycle(message: string) {
+    // Keep unloading even if the supplied log callback throws.
+    try { log(message); } catch {}
   }
 
   const entries = await readdir(join(home, "plugins"), { withFileTypes: true });
@@ -60,7 +120,12 @@ export async function startCore(options: { home?: string; log?: (message: string
     const [{ manifest, entryPath, dataDir }] = pending.splice(next, 1);
     const { name } = manifest;
     const principal = `plugin:${name}`;
-    const emitter = events.bindEmitter(principal, manifest.provides);
+    let inactive: string | undefined;
+    function checkActive() {
+      checkRunning();
+      if (inactive !== undefined) throw new NativeError(inactive);
+    }
+    const emitter = events.bindEmitter(principal, manifest.provides, checkActive);
     try {
       const { default: definition } = await import(pathToFileURL(entryPath).href) as { default?: PluginDefinition };
       if (typeof definition !== "object" || definition === null || typeof definition.init !== "function") {
@@ -68,6 +133,7 @@ export async function startCore(options: { home?: string; log?: (message: string
       }
       const implementations = readScopeImplementations(manifest.provides, definition.scopes);
       const hooks = readEventHooks(manifest.hooks, definition);
+      const unload = readUnload(definition);
       const dependencies = new Set([...manifest.require, ...manifest.want]);
       const missingWantedScopes = manifest.want.filter((scope) => !registry.hasProvider(scope));
       await definition.init({
@@ -76,20 +142,27 @@ export async function startCore(options: { home?: string; log?: (message: string
         missingWantedScopes,
         emit: emitter.emit,
         scope(ref: ScopeRef) {
+          checkActive();
           if (!dependencies.has(ref)) {
-            throw new Error(`Plugin ${JSON.stringify(name)} did not declare scope "${ref}" in require or want.`);
+            throw new NativeError(`Plugin ${jsonStringify(name)} did not declare scope "${ref}" in require or want.`);
           }
-          return registry.scope(ref, principal);
+          return registry.scope(ref, principal, checkActive);
         },
       });
       registry.register(name, implementations, dependencies);
       emitter.start(hooks);
+      started.set(name, {
+        manifest,
+        dataDir,
+        unload,
+        deactivate(message) {
+          inactive = message;
+          emitter.unregister(manifest.hooks);
+        },
+      });
     } catch (error) {
       reject(name, `Plugin failed to start. ${errorMessage(error)}`);
-      continue;
     }
-
-    plugins.push({ manifest, dataDir });
   }
 
   for (const { manifest } of pending) {
@@ -97,12 +170,63 @@ export async function startCore(options: { home?: string; log?: (message: string
     reject(manifest.name, `No started provider for required scopes ${missing.join(", ")}.`);
   }
 
+  function remove(plugin: StartedPlugin, message: string) {
+    const { name } = plugin.manifest;
+    plugin.deactivate(message);
+    registry.unregister(name);
+    started.delete(name);
+  }
+
   return {
     home,
-    plugins,
+    get plugins() {
+      return Array.from(started.values(), ({ manifest, dataDir }) => ({ manifest: clone(manifest), dataDir }));
+    },
     rejected,
+    get crashed() { return clone(crashed); },
+    get unloadErrors() { return clone(unloadErrors); },
     providers: registry.providers,
     consumers: registry.consumers,
     listScopes: registry.listScopes,
+    stop() {
+      if (stopPromise) return stopPromise;
+      stopped = true;
+      const plugins = Array.from(started.values()).reverse();
+      for (const plugin of plugins) remove(plugin, "Core has stopped.");
+      stopPromise = unloadInOrder(plugins);
+      return stopPromise;
+    },
+    // Core never calls crash itself while attribution of stray errors is open.
+    async crash(name: string, reason: unknown) {
+      const message = errorMessage(reason);
+      checkRunning();
+      const plugin = started.get(name);
+      if (!plugin) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
+
+      const lost = new Map<ScopeRef, string>();
+      const plugins: StartedPlugin[] = [];
+      const reports: PluginReport[] = [];
+
+      function takeDown(plugin: StartedPlugin, reason: string) {
+        const { name, provides } = plugin.manifest;
+        remove(plugin, `Plugin ${jsonStringify(name)} has crashed.`);
+        plugins.push(plugin);
+        reports.push({ name, reason });
+        for (const ref of provides) {
+          if (!registry.hasProvider(ref)) lost.set(ref, name);
+        }
+      }
+
+      takeDown(plugin, message);
+      while (lost.size > 0) {
+        const dependent = folders.find((name) => started.get(name)?.manifest.require.some((ref) => lost.has(ref)));
+        if (dependent === undefined) break;
+        const plugin = started.get(dependent)!;
+        const ref = plugin.manifest.require.find((ref) => lost.has(ref))!;
+        takeDown(plugin, `Lost required scope "${ref}" after plugin ${jsonStringify(lost.get(ref))} crashed.`);
+      }
+      for (const report of reports) crashed.push(report);
+      await unloadInOrder(plugins, reports);
+    },
   };
 }

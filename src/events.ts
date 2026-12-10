@@ -115,7 +115,7 @@ async function finishStage<T extends { readonly by: string }>(jobs: Promise<void
 export function createEventBus() {
   const entries = objectCreate(null) as Record<string, RegisteredHook[] | undefined>;
 
-  function bindEmitter(principal: string, provides: ScopeRef[]) {
+  function bindEmitter(principal: string, provides: ScopeRef[], checkActive: () => void) {
     const refs = objectCreate(null) as Partial<Record<ScopeRef, true>>;
     for (let i = 0; i < provides.length; i++) refs[provides[i]] = true;
     let started = false;
@@ -126,6 +126,7 @@ export function createEventBus() {
       data: Data,
       run?: (envelope: EventEnvelope<Data>) => Result | Promise<Result>,
     ): Promise<EmitResult<Result>> => {
+      checkActive();
       if (typeof ref !== "string") throw new NativeTypeError("Event scope reference must be a string.");
       if (!refs[ref]) throw new NativeError(`${principal} cannot emit for scope ${jsonStringify(ref)}. It does not provide that scope.`);
       if (!started) throw new NativeError(`${principal} cannot emit for scope ${jsonStringify(ref)} before it starts.`);
@@ -177,6 +178,19 @@ export function createEventBus() {
           append(registered, { ...hook, by: principal });
         }
         started = true;
+      },
+      unregister(keys: string[]) {
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i];
+          const registered = entries[key] ?? [];
+          const remaining: RegisteredHook[] = [];
+          for (let j = 0; j < registered.length; j++) {
+            if (registered[j].by !== principal) append(remaining, registered[j]);
+          }
+          // Emits already in progress still use the previous array.
+          if (remaining.length) entries[key] = remaining;
+          else delete entries[key];
+        }
       },
     };
   }

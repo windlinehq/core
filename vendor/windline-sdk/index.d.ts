@@ -85,6 +85,7 @@ export interface PluginContext {
 
 export interface PluginDefinition {
   init(context: PluginContext): void | Promise<void>;
+  unload?(): void | Promise<void>;
   scopes?: Partial<Record<ScopeRef, ScopeImplementation>>;
   hooks?: Record<string, EventHooks>;
 }

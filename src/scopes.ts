@@ -79,7 +79,8 @@ export function createScopeRegistry() {
     return providers[0];
   }
 
-  async function dispatch(ref: ScopeRef, caller: string, method: string, args: unknown[]): Promise<unknown> {
+  async function dispatch(ref: ScopeRef, caller: string, checkActive: () => void, method: string, args: unknown[]): Promise<unknown> {
+    checkActive();
     const { name, implementation } = providerFor(ref);
     const fn = objectGetOwnPropertyDescriptor(implementation, method)?.value;
     if (typeof fn !== "function") {
@@ -96,18 +97,19 @@ export function createScopeRegistry() {
     return reflectApply(fn, implementation, callArgs);
   }
 
-  function scope(ref: ScopeRef, caller: string): ScopeHandle {
+  function scope(ref: ScopeRef, caller: string, checkActive: () => void): ScopeHandle {
     const handle = objectCreate(null) as ScopeHandle;
     objectDefineProperty(handle, "call", {
-      value: (method: string, ...args: unknown[]) => dispatch(ref, caller, method, args),
+      value: (method: string, ...args: unknown[]) => dispatch(ref, caller, checkActive, method, args),
       enumerable: true,
     });
     objectDefineProperty(handle, "as", {
       value: (suffix: string) => {
+        checkActive();
         if (typeof suffix !== "string" || suffix.length === 0) {
           throw new TypeError("Principal suffix must be a non-empty string.");
         }
-        return scope(ref, `${caller}:${suffix}`);
+        return scope(ref, `${caller}:${suffix}`, checkActive);
       },
     });
     return objectFreeze(handle);
@@ -127,6 +129,13 @@ export function createScopeRegistry() {
         entryFor(ref).providers.push({ name, implementation });
       }
       for (const ref of dependencies) entryFor(ref).consumers.push(name);
+    },
+    unregister(name: string) {
+      for (const [ref, entry] of entries) {
+        entry.providers = entry.providers.filter((provider) => provider.name !== name);
+        entry.consumers = entry.consumers.filter((consumer) => consumer !== name);
+        if (entry.providers.length === 0 && entry.consumers.length === 0) entries.delete(ref);
+      }
     },
     hasProvider(ref: ScopeRef): boolean {
       return (entries.get(ref)?.providers.length ?? 0) > 0;
