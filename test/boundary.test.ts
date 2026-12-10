@@ -73,15 +73,15 @@ test("iam receives stamped callers and its results and errors pass through", asy
     expect(core.providers("iam@1")).toEqual(["identity"]);
     const { iam } = await loadPlugin(consumer);
     const { callers, decision, failure } = await loadPlugin(provider);
-    const child = iam.as("alice");
+    const child = iam.as("child");
     expect(await iam.call("check")).toBe(decision);
     expect(await child.call("check")).toBe(decision);
     expect(await child.as("project").as("review").call("check")).toBe(decision);
     await expect(iam.call("ask")).rejects.toBe(failure);
     await expect(child.call("checkLater")).rejects.toBe(failure);
     expect(callers).toEqual([
-      "plugin:consumer", "plugin:consumer:alice", "plugin:consumer:alice:project:review",
-      "plugin:consumer", "plugin:consumer:alice",
+      "plugin:consumer", "plugin:consumer:child", "plugin:consumer:child:project:review",
+      "plugin:consumer", "plugin:consumer:child",
     ]);
     await core.stop();
   });

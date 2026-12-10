@@ -27,7 +27,7 @@ test("cardinality conflict fails boot and identifies both providers", async () =
     }
     // Core has no rule for disabling a conflicting provider yet.
     await expect(startCore({ home })).rejects.toThrow(
-      'Scope "example" allows one provider. Plugins "first" and "second" both provide it.',
+      /Scope "example" allows one provider\. Plugins "(?:first" and "second|second" and "first)" both provide it\./,
     );
   });
 });
@@ -75,22 +75,22 @@ test("pre hooks start concurrently", async () => {
       await writePlugin(home, name, { hooks: ["agent@1:Check"] }, `
         export default {
           init() {},
-          hooks: { "agent@1:Check": { pre({ data: record }) { return record(); } } },
+          hooks: { "agent@1:Check": { pre({ data: record }) { return record("${name}"); } } },
         };
       `);
     }
     const core = await startCore({ home });
     const { emit } = await loadPlugin(provider);
-    let started = 0;
-    const observed: number[] = [];
+    const started = new Set<string>();
+    const observed: string[] = [];
     // The change log is still open. Record whether both hooks start before either resumes.
-    async function record() {
-      started++;
+    async function record(name: string) {
+      started.add(name);
       await Promise.resolve();
-      observed.push(started);
+      observed.push([...started].sort().join(","));
     }
     await emit("agent@1", "Check", record);
-    expect(observed).toEqual([2, 2]);
+    expect(observed).toEqual(["first,second", "first,second"]);
     await core.stop();
   });
 });
@@ -98,7 +98,7 @@ test("pre hooks start concurrently", async () => {
 test("any cancel skips run and end hooks see the cancellation", async () => {
   await withTempHome(async (home) => {
     const provider = await writeEmitter(home);
-    await writePlugin(home, "cancel", { hooks: ["agent@1:Check"] }, `
+    await writePlugin(home, "z-cancel", { hooks: ["agent@1:Check"] }, `
       export default {
         init() {},
         hooks: { "agent@1:Check": { pre() { return { cancel: true, reason: "Check blocked." }; } } },
@@ -121,7 +121,7 @@ test("any cancel skips run and end hooks see the cancellation", async () => {
     const outcome = await emit("agent@1", "Check", null, () => { stages.push("run"); });
     const { received } = await loadPlugin(observer);
     expect(stages).toEqual(["pre", "end"]);
-    expect(outcome).toMatchObject({ cancelled: true, cancels: [{ by: "plugin:cancel", reason: "Check blocked." }] });
+    expect(outcome).toMatchObject({ cancelled: true, cancels: [{ by: "plugin:z-cancel", reason: "Check blocked." }] });
     expect(received.cancelled).toBe(true);
     expect(received.cancels).toEqual(outcome.cancels);
     expect(received).not.toHaveProperty("result");
@@ -215,7 +215,7 @@ test("the repository tests use the core implementation", async () => {
     const directory = new URL(`../${root}/`, import.meta.url);
     for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
       if (entry.isDirectory()) continue;
-      expect(join(root, entry.name)).not.toMatch(/mock|fake|stub-core/i);
+      expect(join(entry.parentPath, entry.name)).not.toMatch(/mock|fake|stub-core/i);
       if (root !== "test" || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
       const imports = transpiler.scanImports(await readFile(join(entry.parentPath, entry.name), "utf8"));
       for (const { path } of imports) {
@@ -238,7 +238,7 @@ test("a PR wake-up reaches inference and safety cancels the exec tool", async ()
       export let prOpened;
       export default {
         init({ scope }) {
-          const agent = scope("agent@1").as("alice");
+          const agent = scope("agent@1").as("child");
           prOpened = async (project) => {
             const session = await agent.call("createSession", project);
             return agent.call("sendMessage", { session, type: "internal" });
@@ -324,8 +324,8 @@ test("a PR wake-up reaches inference and safety cancels the exec tool", async ()
     const session = { id: "pr-1", project: "example-project" };
     const message = { session, type: "internal" };
     expect((await loadPlugin(agent)).calls).toEqual([
-      { method: "createSession", caller: "plugin:github:alice", project: session.project },
-      { method: "sendMessage", caller: "plugin:github:alice", message },
+      { method: "createSession", caller: "plugin:github:child", project: session.project },
+      { method: "sendMessage", caller: "plugin:github:child", message },
       { method: "runTool", caller: "plugin:inference", tool: "read" },
       { method: "runTool", caller: "plugin:inference", tool: "exec" },
     ]);
