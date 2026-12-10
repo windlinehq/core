@@ -243,7 +243,7 @@ test.each(["original", "swapped"])("runs both hook stages concurrently with %s p
   });
 });
 
-test("end hooks finish after a run failure and emit rejects with the original error", async () => {
+test.each(["sync", "async"])("end hooks finish after a %s run failure and emit rejects with the original error", async (kind) => {
   await withTempHome(async (home) => {
     const provider = await writeProvider(home);
     await writePlugin(home, "a-failing", { hooks: [hookKey] }, `
@@ -265,7 +265,8 @@ test("end hooks finish after a run failure and emit rejects with the original er
     expect((await startCore({ home })).rejected).toEqual([]);
     const { emit } = await loadPlugin(provider);
     const original = new Error("Run failed");
-    await expect(emit("agent@1", "ToolRun", null, async () => { throw original; })).rejects.toBe(original);
+    const run = () => { throw original; };
+    await expect(emit("agent@1", "ToolRun", null, kind === "async" ? async () => run() : run)).rejects.toBe(original);
     const { received } = await loadPlugin(observer);
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({ cancelled: false, cancels: [], runError: "Run failed" });

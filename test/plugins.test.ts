@@ -189,14 +189,14 @@ test("skips plugins with a required scope cycle", async () => {
   });
 });
 
-test("isolates import and init failures and skips their dependents", async () => {
+test.each(["sync", "async"])("isolates import and %s init failures and skips their dependents", async (kind) => {
   await withTempHome(async (home) => {
     await writePlugin(home, "a-import", {}, 'throw new Error("Import failed.");');
     await writePlugin(home, "b-export", {}, "export default {};");
     await writePlugin(home, "c-init", { provides: ["feature@1"] }, `
       export default {
         scopes: { "feature@1": {} },
-        async init() { throw new Error("Init failed."); },
+        ${kind === "async" ? "async " : ""}init() { throw new Error("Init failed."); },
       };
     `);
     await writePlugin(home, "d-consumer", { require: ["feature@1"] });

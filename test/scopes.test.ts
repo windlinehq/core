@@ -235,27 +235,31 @@ test.each(callErrors)("reports %s", async (_description, fields, ref, method, me
   });
 });
 
-test("provider method errors reject calls without stopping core", async () => {
+test.each(["sync", "async"])("%s provider method errors reject calls without stopping core", async (kind) => {
   await withTempHome(async (home) => {
     const consumer = await writePlugin(home, "consumer", { require: ["example@1"] }, `
-      export let invoke: () => Promise<unknown>;
+      export let invoke: (method: string) => Promise<unknown>;
       export default {
         init({ scope }) {
           const handle = scope("example@1");
-          invoke = () => handle.call("run");
+          invoke = (method) => handle.call(method);
         },
       };
     `);
     await writePlugin(home, "provider", { provides: ["example@1"] }, `
       export default {
-        scopes: { "example@1": { run(_call: unknown) { throw new Error("provider failed"); } } },
+        scopes: { "example@1": {
+          ${kind === "async" ? "async " : ""}run(_call: unknown) { throw new Error("provider failed"); },
+          who(call) { return call.caller; },
+        } },
         init() {},
       };
     `);
 
     const core = await startCore({ home });
     const { invoke } = await import(pathToFileURL(join(consumer, "main.ts")).href);
-    await expect(invoke()).rejects.toThrow("provider failed");
+    await expect(invoke("run")).rejects.toThrow("provider failed");
+    expect(await invoke("who")).toBe("plugin:consumer");
     expect(core.rejected).toEqual([]);
     expect(core.providers("example@1")).toEqual(["provider"]);
   });
