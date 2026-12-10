@@ -1,6 +1,6 @@
 # Windline Core: Build Checklist (v2)
 
-Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./ARCHITECTURE.md) and the v2 interview notes.
+Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 **Runtime:** Bun + TypeScript.
 

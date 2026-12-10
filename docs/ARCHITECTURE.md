@@ -3,7 +3,7 @@
 > **Status:** Draft (Dec 4–6, 2026).
 > **Conventions used in this doc:**
 > - **Decision** means the maintainer decided it.
-> - **Proposal** means it was suggested during the interview and not yet adopted. Proposals are not part of the design until confirmed.
+> - **Proposal** means it was suggested during design and not yet adopted. Proposals are not part of the design until confirmed.
 > - **Open** means unresolved. All open items are collected in [Open Questions](#16-open-questions).
 
 ---
@@ -50,7 +50,7 @@ The priority for v2 is to make core better before anything else, and to think ha
 
 ### Principles
 
-1. **Core is a plugin core, nothing more.** Core has no idea what is being built on it, in the way the hands that snap pieces together don't need to know the final model (the "AT-AT walker" analogy from the interview).
+1. **Core is a plugin core, nothing more.** Core has no idea what is being built on it, in the way the hands that snap pieces together don't need to know the final model.
 2. **Scopes are defined in the SDK.** A scope is the shape of a capability one plugin exposes to others. The official SDK is the single source of truth for these shapes.
 3. **Events are carried by core.** Core moves event envelopes. It does not know what is inside them.
 4. **Plugins own their own data.** Core never touches a plugin's storage. The one exception is configuration (see [Config](#config)).
@@ -81,7 +81,7 @@ flowchart TB
 
 ### What core does
 
-The core list was proposed during the design interview and the notes record no objection. Treat it as the working list, not a signed-off one.
+The core list was proposed during design and has had no objection. Treat it as the working list, not a signed-off one.
 
 - **Loads plugins** and checks their manifests.
 - **Matches scopes.** It reads each scope's metadata (including cardinality) before loading a provider, and wires consumers to providers.
@@ -235,7 +235,7 @@ Because scopes expose the caller's identity, the secrets plugin keeps a creator 
 ### What a plugin is
 
 - **Decision:** A plugin is **Bun TypeScript**, loaded **in core's process**.
-- There is no multi-language support by design. A plugin can still bridge to anything, as long as it speaks the scope it provides. Examples from the interview: a Python process over JSON-RPC, or a remote Codex over TCP. Other plugins don't see or care.
+- There is no multi-language support by design. A plugin can still bridge to anything, as long as it speaks the scope it provides. Examples: a Python process over JSON-RPC, or a remote Codex over TCP. Other plugins don't see or care.
 
 ### Data ownership
 
