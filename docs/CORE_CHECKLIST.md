@@ -44,18 +44,18 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 4. Caller identity stamping
 
-- [ ] **Stamp the caller on every cross-plugin call and event.** *Acceptance:* the receiving scope sees the caller's principal (for example `plugin:windline-github`).
+- [x] **Stamp the caller on every cross-plugin call and event.** *Acceptance:* the receiving scope sees the caller's principal (for example `plugin:windline-github`).
 - [x] **Make the stamp unforgeable.** *Acceptance:* a plugin can't set or change the caller identity on a call it makes. This is what the `secret` scope's creator table relies on.
 - [x] **Keep nested principal strings intact** (for example `plugin:windline-github:<username>`). *Acceptance:* core passes nested principals through without parsing or flattening them.
 
 ## 5. Events and hooks
 
-- [ ] **Build the event bus with opaque envelopes.** *Acceptance:* core routes events by scope and event name and never inspects or changes payload fields itself.
-- [ ] **Let the scope owner (provider) emit its events.** *Acceptance:* only the provider of a scope can emit that scope's events through core.
-- [ ] **Support pre, run and end stages.** *Acceptance:* an event with hooks goes through pre, then run, then end.
-- [ ] **Run all pre hooks concurrently, with no priority ordering.** *Acceptance:* pre hooks start together, and results don't depend on registration order.
+- [x] **Build the event bus with opaque envelopes.** *Acceptance:* core routes events by scope and event name and never inspects or changes payload fields itself.
+- [x] **Let the scope owner (provider) emit its events.** *Acceptance:* only the provider of a scope can emit that scope's events through core.
+- [x] **Support pre, run and end stages.** *Acceptance:* an event with hooks goes through pre, then run, then end.
+- [x] **Run all pre hooks concurrently, with no priority ordering.** *Acceptance:* pre hooks start together, and results don't depend on registration order.
 - [ ] **Let pre hooks edit the event through a change log.** *Acceptance:* edits are appended over the original data; run gets the final data plus history; end can see who changed what.
-- [ ] **Make any cancel win (the `PreToolRun` case).** *Acceptance:* if any pre hook cancels, run is skipped and end is told it was cancelled; other pre hooks still finish, but their edits are moot.
+- [x] **Make any cancel win (the `PreToolRun` case).** *Acceptance:* if any pre hook cancels, run is skipped and end is told it was cancelled; other pre hooks still finish, but their edits are moot.
 
 ## 6. Lifecycle and crashes
 
