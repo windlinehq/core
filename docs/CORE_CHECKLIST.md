@@ -77,9 +77,9 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 IAM is a plugin scope. Core carries the call and the caller identity only. These items are about the boundary, so core doesn't grow permission logic.
 
-- [ ] **Core has no permission logic and no permissions table.** *Acceptance:* no grant, deny or approval code lives in core.
-- [ ] **Permission asks and checks route to the `iam` scope** with the stamped caller. *Acceptance:* a call to `iam` arrives with the right caller identity, and core doesn't interpret the result.
-- [ ] **Plugins are principals** (`plugin:<name>`), nested arbitrarily deep. *Acceptance:* core's stamping uses this format.
+- [x] **Core has no permission logic and no permissions table.** *Acceptance:* no grant, deny or approval code lives in core.
+- [x] **Permission asks and checks route to the `iam` scope** with the stamped caller. *Acceptance:* a call to `iam` arrives with the right caller identity, and core doesn't interpret the result.
+- [x] **Plugins are principals** (`plugin:<name>`), nested arbitrarily deep. *Acceptance:* core's stamping uses this format.
 
 The `iam` plugin itself (not core) owns these. They're listed so the boundary is clear, and they are **not** core build items:
 - Human principals (`channel:handle`), linked into a person (name TBD), and service accounts.
@@ -98,10 +98,10 @@ The `iam` plugin itself (not core) owns these. They're listed so the boundary is
 
 ## 10. Testing
 
-- [ ] **Test with `bun test` against a real core.** *Acceptance:* no mock or fake core exists in the repo.
-- [ ] **Give each test its own temporary home.** *Acceptance:* tests run in parallel without sharing `~/.windline`.
+- [x] **Test with `bun test` against a real core.** *Acceptance:* no mock or fake core exists in the repo.
+- [x] **Give each test its own temporary home.** *Acceptance:* tests run in parallel without sharing `~/.windline`.
 - [ ] **Cover the core rules with tests:** cardinality conflict (disable versus boot failure), require versus want, unforgeable caller stamp, concurrent pre hooks with change log, any-cancel-wins with end awareness, crash of a sole provider, and config slice validation. *Acceptance:* each rule has at least one passing test using real plugins loaded by a real core.
-- [ ] **Use the PR-review flow as an integration test** with stub plugins that speak the scopes. *Acceptance:* a wake-up flows from a GitHub-like plugin through the agent scope to an inference-like plugin, and a safety plugin can cancel a `PreToolRun`.
+- [x] **Use the PR-review flow as an integration test** with stub plugins that speak the scopes. *Acceptance:* a wake-up flows from a GitHub-like plugin through the agent scope to an inference-like plugin, and a safety plugin can cancel a `PreToolRun`.
 
 ## 11. Explicitly out of core (don't build here)
 
