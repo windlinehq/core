@@ -45,8 +45,8 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 ## 4. Caller identity stamping
 
 - [ ] **Stamp the caller on every cross-plugin call and event.** *Acceptance:* the receiving scope sees the caller's principal (for example `plugin:windline-github`).
-- [ ] **Make the stamp unforgeable.** *Acceptance:* a plugin can't set or change the caller identity on a call it makes. This is what the `secret` scope's creator table relies on.
-- [ ] **Keep nested principal strings intact** (for example `plugin:windline-github:<username>`). *Acceptance:* core passes nested principals through without parsing or flattening them.
+- [x] **Make the stamp unforgeable.** *Acceptance:* a plugin can't set or change the caller identity on a call it makes. This is what the `secret` scope's creator table relies on.
+- [x] **Keep nested principal strings intact** (for example `plugin:windline-github:<username>`). *Acceptance:* core passes nested principals through without parsing or flattening them.
 
 ## 5. Events and hooks
 
