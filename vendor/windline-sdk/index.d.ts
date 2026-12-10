@@ -21,6 +21,44 @@ export interface ScopeHandle {
   readonly as: (suffix: string) => ScopeHandle;
 }
 
+export interface EventEnvelope<Data = unknown> {
+  readonly scope: ScopeRef;
+  readonly event: string;
+  readonly emitter: string;
+  readonly data: Data;
+}
+
+export interface EventCancel {
+  readonly by: string;
+  readonly reason?: string;
+}
+
+export interface EventHookError {
+  readonly by: string;
+  readonly message: string;
+}
+
+export interface EventEnd {
+  readonly envelope: EventEnvelope;
+  readonly cancelled: boolean;
+  readonly cancels: readonly EventCancel[];
+  readonly result?: unknown;
+  readonly runError?: string;
+}
+
+export interface EmitResult<Result = unknown> {
+  readonly cancelled: boolean;
+  readonly cancels: readonly EventCancel[];
+  readonly result: Result | undefined;
+  readonly errors: readonly EventHookError[];
+}
+
+export interface EventHooks {
+  pre?: (envelope: EventEnvelope) => void | { cancel: true; reason?: string } |
+    Promise<void | { cancel: true; reason?: string }>;
+  end?: (end: EventEnd) => void | Promise<void>;
+}
+
 export interface PluginManifest {
   name: string;
   entry: string;
@@ -37,9 +75,16 @@ export interface PluginContext {
   dataDir: string;
   missingWantedScopes: ScopeRef[];
   scope(ref: ScopeRef): ScopeHandle;
+  emit<Data, Result = undefined>(
+    ref: ScopeRef,
+    event: string,
+    data: Data,
+    run?: (envelope: EventEnvelope<Data>) => Result | Promise<Result>,
+  ): Promise<EmitResult<Result>>;
 }
 
 export interface PluginDefinition {
   init(context: PluginContext): void | Promise<void>;
   scopes?: Partial<Record<ScopeRef, ScopeImplementation>>;
+  hooks?: Record<string, EventHooks>;
 }
