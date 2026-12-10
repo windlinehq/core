@@ -1,11 +1,10 @@
-import { readFile, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ConfigRecord, PluginDefinition, ScopeRef } from "@windline/sdk";
-import { configSlice, copyConfigRecord } from "./config";
+import { configSlice, copyConfigRecord, readConfig } from "./config";
+import { errorMessage } from "./errors";
 import { createEventBus, readEventHooks } from "./events";
 import { ensureHome, ensurePluginDataDir, resolveHome } from "./home";
-import { readPluginManifest } from "./manifest";
+import { listPluginFolders, readPluginManifest } from "./manifest";
 import { checkScopeCardinality, createScopeRegistry, readScopeImplementations } from "./scopes";
 
 type ValidatedPlugin = Awaited<ReturnType<typeof readPluginManifest>>;
@@ -18,7 +17,6 @@ type PluginReport = { name: string; reason: string };
 
 const NativeError = Error;
 const NativeTypeError = TypeError;
-const MAX_CONFIG_BYTES = 1024 * 1024;
 const jsonStringify = JSON.stringify;
 const objectCreate = Object.create;
 const objectFreeze = Object.freeze;
@@ -30,17 +28,7 @@ const mapForEach = Map.prototype.forEach;
 const numberToString = Number.prototype.toString;
 const stringCharCodeAt = String.prototype.charCodeAt;
 const stringPadStart = String.prototype.padStart;
-const parseToml = Bun.TOML.parse;
 const clone = structuredClone;
-
-function errorMessage(error: unknown): string {
-  if (typeof error === "string") return error;
-  try {
-    const message = (error as { message?: unknown } | null)?.message;
-    if (typeof message === "string") return message;
-  } catch {}
-  return "Unknown error.";
-}
 
 function singleLine(text: string): string {
   let line = "";
@@ -70,31 +58,7 @@ function readUnload(definition: PluginDefinition): StartedPlugin["unload"] {
 export async function startCore(options: { home?: string; log?: (message: string) => void } = {}) {
   const home = resolveHome(options);
   await ensureHome(home);
-  const configPath = join(home, "config.toml");
-  let configSize: number;
-  try {
-    configSize = (await stat(configPath)).size;
-  } catch (error) {
-    throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
-  }
-  if (configSize > MAX_CONFIG_BYTES) {
-    throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
-  }
-  let configBytes: Buffer;
-  try {
-    configBytes = await readFile(configPath);
-  } catch (error) {
-    throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
-  }
-  if (configBytes.byteLength > MAX_CONFIG_BYTES) {
-    throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
-  }
-  let config: object;
-  try {
-    config = parseToml(configBytes);
-  } catch (error) {
-    throw new NativeError(`Invalid config.toml. ${errorMessage(error)}`);
-  }
+  const config = await readConfig(home);
 
   const log = options.log ?? console.error;
   const started = new Map<string, StartedPlugin>();
@@ -144,8 +108,7 @@ export async function startCore(options: { home?: string; log?: (message: string
     try { log(message); } catch {}
   }
 
-  const entries = await readdir(join(home, "plugins"), { withFileTypes: true });
-  const folders = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  const folders = await listPluginFolders(home);
   const valid: ValidatedPlugin[] = [];
   for (const folder of folders) {
     try {

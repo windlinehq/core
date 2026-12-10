@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { PluginManifest, ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
@@ -13,6 +13,11 @@ function isInside(directory: string, path: string): boolean {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function listPluginFolders(home: string): Promise<string[]> {
+  const entries = await readdir(join(home, "plugins"), { withFileTypes: true });
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
 }
 
 export async function readPluginManifest(home: string, folder: string) {

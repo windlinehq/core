@@ -1,4 +1,7 @@
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { ConfigRecord } from "@windline/sdk";
+import { errorMessage } from "./errors";
 
 const arrayIsArray = Array.isArray;
 const objectCreate = Object.create;
@@ -9,7 +12,10 @@ const objectGetPrototypeOf = Object.getPrototypeOf;
 const objectKeys = Object.keys;
 const objectPrototype = Object.prototype;
 const reflectApply = Reflect.apply;
+const NativeError = Error;
 const NativeTypeError = TypeError;
+const parseToml = Bun.TOML.parse;
+const MAX_CONFIG_BYTES = 1024 * 1024;
 
 type TemporalConstructor = { prototype: { toString(): string } };
 const temporal = (globalThis as typeof globalThis & {
@@ -19,6 +25,33 @@ const timeFormats = temporal
   ? [temporal.Instant, temporal.PlainDateTime, temporal.PlainDate, temporal.PlainTime]
     .map(({ prototype }) => ({ prototype, format: prototype.toString }))
   : [];
+
+export async function readConfig(home: string): Promise<object> {
+  const path = join(home, "config.toml");
+  let size: number;
+  try {
+    size = (await stat(path)).size;
+  } catch (error) {
+    throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
+  }
+  if (size > MAX_CONFIG_BYTES) {
+    throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
+  }
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(path);
+  } catch (error) {
+    throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
+  }
+  if (bytes.byteLength > MAX_CONFIG_BYTES) {
+    throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
+  }
+  try {
+    return parseToml(bytes);
+  } catch (error) {
+    throw new NativeError(`Invalid config.toml. ${errorMessage(error)}`);
+  }
+}
 
 function copyValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
@@ -50,10 +83,13 @@ export function copyConfigRecord(value: object): ConfigRecord {
   return copyValue(value) as ConfigRecord;
 }
 
-export function configSlice(config: object, name: string): ConfigRecord {
+export function findConfigSlice(config: object, name: string): ConfigRecord | undefined {
   const value: unknown = objectGetOwnPropertyDescriptor(config, name)?.value;
   if (value !== null && typeof value === "object" && objectGetPrototypeOf(value) === objectPrototype) {
     return copyConfigRecord(value);
   }
-  return objectFreeze(objectCreate(null));
+}
+
+export function configSlice(config: object, name: string): ConfigRecord {
+  return findConfigSlice(config, name) ?? objectFreeze(objectCreate(null));
 }
