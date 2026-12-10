@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { Writable } from "node:stream";
 import { ensureHome } from "@windline/core";
 import { runCli } from "../src/cli";
+import { withProgress } from "../src/spinner";
 import { createUi } from "../src/ui";
 import type { Ui } from "../src/ui";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
@@ -64,8 +65,8 @@ async function invoke(args: string[], home: string, ui: Ui) {
   return { code, out, err };
 }
 
-async function createRepo(root: string): Promise<string> {
-  const repo = join(root, "source");
+async function createRepo(root: string, name = "source"): Promise<string> {
+  const repo = join(root, name);
   await mkdir(repo, { recursive: true });
   await writeFile(join(repo, "windline.json"), JSON.stringify({ name: "installed", entry: "main.ts" }));
   await writeFile(join(repo, "main.ts"), "export default { init() {} };\n");
@@ -165,9 +166,20 @@ test("NO_COLOR with TTY streams selects plain output", () => {
   });
 });
 
+test("clears the delayed spinner when work throws immediately", async () => {
+  const { ui, stderr } = makeUi(true);
+  const listeners = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
+  await expect(withProgress(ui, "Installing", () => {
+    throw new Error("work failed");
+  }, 10_000)).rejects.toThrow("work failed");
+  expect(stderr.text()).toBe("");
+  expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(listeners);
+});
+
 test("styled plugin list, help, and errors retain their plain text", async () => {
   await withTempHome(async (home) => {
     await prepareHome(home);
+    await mkdir(join(home, "plugins", "evil\u202e"));
     const plain = makeUi(false).ui;
     const styled = makeUi(true).ui;
 
@@ -183,6 +195,7 @@ test("styled plugin list, help, and errors retain their plain text", async () =>
     const list = await invoke(["plugin", "list"], home, styled);
     expect(list.out.join("\n")).toContain("\u001b[32mok");
     expect(list.out.join("\n")).toContain("\u001b[31mrejected.");
+    expect(list.out.join("\n")).toContain('"evil\\u{202e}"');
     const failure = await invoke(["schema", "missing"], home, styled);
     expect(failure.err[0]).toContain("\u001b[31m");
     const validation = await invoke(["config", "validate"], home, styled);
@@ -208,17 +221,19 @@ test("raw config and schema output stays byte-identical in styled mode", async (
   });
 });
 
-test("styled install draws progress and prints a green success line", async () => {
+test("styled install updates a long safe label and prints a green success line", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    const repo = await createRepo(home);
+    const repo = await createRepo(home, "x".repeat(170) + "\u202e");
     const { ui, stderr } = makeUi(true);
     const out: string[] = [];
     const err: string[] = [];
 
     await withFakeGit(home, `
-      printf 'Receiving objects: 45%% (45/100), 1.20 MiB | 800 KiB/s\\r' >&2
-      sleep 0.6
+      printf 'Receiving objects: 25%% (25/100), 1.00 MiB | 800 KiB/s\\r' >&2
+      sleep 0.2
+      printf 'Receiving objects: 50%% (50/100), 2.00 MiB | 800 KiB/s\\r' >&2
+      sleep 0.4
     `, async () => {
       const code = await runCli(["plugin", "install", repo], {
         out: (line) => out.push(line), err: (line) => err.push(line),
@@ -231,7 +246,36 @@ test("styled install draws progress and prints a green success line", async () =
     expect(stripAnsi(out[0])).toBe('Installed plugin "installed".');
     expect(out[0]).toContain("\u001b[");
     expect(stderr.text()).toMatch(/[◐◓◑◒]/u);
-    expect(stderr.text()).toContain("Receiving objects 45% (1.2 MiB at 800 KiB/s)");
+    expect(stderr.text()).toContain("Receiving objects 50% (2 MiB at 800 KiB/s)");
+    expect(stderr.text()).toContain("\\u{202e}");
+    expect(stderr.text()).not.toContain("\u202e");
+  });
+}, 15_000);
+
+test("styled clone errors escape Git controls after clearing the spinner", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    const repo = await createRepo(home);
+    const { ui, stderr } = makeUi(true);
+    const out: string[] = [];
+    const err: string[] = [];
+
+    await withFakeGit(home, `
+      printf 'Receiving objects: 25%% (1/4), 1.00 MiB | 800 KiB/s\\r' >&2
+      sleep 0.4
+      printf 'fatal: bad \\033[2J injection\\n' >&2
+      exit 1
+    `, async () => {
+      const code = await runCli(["plugin", "install", repo], {
+        out: (line) => out.push(line), err: (line) => err.push(line),
+      }, { home, ui, spinnerDelayMs: 5 });
+      expect(code).toBe(1);
+    });
+
+    expect(out).toEqual([]);
+    expect(stripAnsi(err[0])).toContain("fatal: bad \\u{1b}[2J injection");
+    expect(stderr.text()).toMatch(/\u001b\[\?25h/u);
+    expect(stderr.text()).not.toContain("\u001b[2J");
   });
 }, 15_000);
 
