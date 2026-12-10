@@ -59,10 +59,10 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 6. Lifecycle and crashes
 
-- [ ] **Implement `load → ready → unload`, restart-only.** *Acceptance:* plugins start and stop cleanly, and applying plugin changes means restarting. **(Open #1)**
+- [x] **Implement `load → ready → unload`, restart-only.** *Acceptance:* plugins start and stop cleanly, and applying plugin changes means restarting. **(Open #1)**
 - [ ] **Implement refresh:** when a plugin is added or removed, notify the other plugins so they can update anything that expects it or its scope. *Acceptance:* remaining plugins get a refresh notification naming what changed. **(Open #1)**
-- [ ] **Survive a plugin crash.** *Acceptance:* an unhandled error in one plugin doesn't kill core.
-- [ ] **Take down dependents of a crashed sole provider.** *Acceptance:* if the sole provider of a scope crashes, plugins that *require* that scope are taken down, and plugins that only *want* it keep running. **(Open #2)**
+- [x] **Survive a plugin crash.** *Acceptance:* an unhandled error in one plugin doesn't kill core.
+- [x] **Take down dependents of a crashed sole provider.** *Acceptance:* if the sole provider of a scope crashes, plugins that *require* that scope are taken down, and plugins that only *want* it keep running. **(Open #2)**
 
 ## 7. Config (`config.toml`) and logger
 
