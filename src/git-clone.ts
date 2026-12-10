@@ -99,42 +99,57 @@ export async function runClone(repo: string, staging: string, options: CloneOpti
   signal?.throwIfAborted();
   const clone = spawnClone(repo, staging);
   const parser = new GitProgressParser();
-  const markers = new Map<GitProgressPhase, { done: number; bytes: number }>();
+  let marker: { phase: GitProgressPhase; done?: number; bytes?: number } | undefined;
   let progress: GitProgressEvent | undefined;
   let stopped: { reason: unknown; cleanup: Promise<void> } | undefined;
+  let cloneExited = false;
+  let cleanup: Promise<void> | undefined;
+
+  function cleanupClone(): Promise<void> {
+    return cleanup ??= terminateClone(clone);
+  }
 
   function stop(reason: unknown) {
-    if (stopped) return;
+    if (stopped || cloneExited) return;
     clearTimeout(timer);
-    stopped = { reason, cleanup: terminateClone(clone) };
+    stopped = { reason, cleanup: cleanupClone() };
   }
 
   function stall() {
-    stop(new CloneStalledError(progress, stallMs));
+    if (!cloneExited) stop(new CloneStalledError(progress, stallMs));
   }
 
   let timer = setTimeout(stall, stallMs);
   const abort = () => stop(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
 
   function report(events: GitProgressEvent[]) {
     for (const event of events) {
       if (stopped) return;
-      const previous = markers.get(event.phase);
-      const done = Math.max(previous?.done ?? 0, event.done ?? 0);
-      const bytes = Math.max(previous?.bytes ?? 0, event.bytes ?? 0);
-      const advanced = !previous || done > previous.done || bytes > previous.bytes;
+      const previous = marker?.phase === event.phase ? marker : undefined;
+      const restarted = previous !== undefined && (
+        (event.done !== undefined && previous.done !== undefined && event.done < previous.done) ||
+        (event.bytes !== undefined && previous.bytes !== undefined && event.bytes < previous.bytes)
+      );
+      const advanced = previous === undefined || restarted ||
+        (event.done !== undefined && event.done > (previous.done ?? 0)) ||
+        (event.bytes !== undefined && event.bytes > (previous.bytes ?? 0));
       if (advanced) {
-        markers.set(event.phase, { done, bytes });
+        marker = {
+          phase: event.phase,
+          done: restarted ? event.done : event.done ?? previous?.done,
+          bytes: restarted ? event.bytes : event.bytes ?? previous?.bytes,
+        };
         clearTimeout(timer);
         timer = setTimeout(stall, stallMs);
       }
-      const last = progress?.phase === event.phase ? progress : undefined;
-      if (advanced || last) {
+      if (advanced) {
+        const last = !restarted && progress?.phase === event.phase ? progress : undefined;
         progress = {
           ...event,
           percent: event.percent ?? last?.percent,
-          bytes: event.bytes ?? last?.bytes ?? (bytes || undefined),
+          bytes: event.bytes ?? last?.bytes ?? marker?.bytes,
         };
       }
       onProgress?.(event);
@@ -154,7 +169,13 @@ export async function runClone(repo: string, staging: string, options: CloneOpti
 
   let code: number;
   try {
-    [code] = await Promise.all([clone.exited, readProgress().catch(stop)]);
+    const exited = clone.exited.then(async (exitCode) => {
+      cloneExited = true;
+      clearTimeout(timer);
+      await cleanupClone();
+      return exitCode;
+    });
+    [code] = await Promise.all([exited, readProgress().catch(stop)]);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);

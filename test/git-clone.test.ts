@@ -4,7 +4,7 @@ import { devNull } from "node:os";
 import { delimiter, join } from "node:path";
 import { ensureHome } from "@windline/core";
 import { runCli } from "../src/cli";
-import { CloneStalledError } from "../src/git-clone";
+import { CloneStalledError, runClone } from "../src/git-clone";
 import type { GitProgressPhase } from "../src/git-progress";
 import { installPlugin } from "../src/plugin-install";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
@@ -18,6 +18,7 @@ const stalledGit = `
     while [ "$rate" -lt 200 ]; do
       sleep 0.1
       printf 'Receiving objects: 42%% (42/100), 1.20 MiB | %s KiB/s\\r' "$rate" >&2
+      printf 'Receiving objects: %s%%\\r' "$((rate % 100))" >&2
       rate=$((rate + 1))
     done
   ) &
@@ -51,7 +52,18 @@ async function withFakeGit(root: string, script: string, run: (bin: string) => P
 async function expectChildExited(bin: string) {
   const pid = Number(await readFile(join(bin, "child.pid"), "utf8"));
   expect(pid).toBeGreaterThan(0);
-  expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  let exited = false;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      process.kill(pid, 0);
+      await Bun.sleep(25);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      exited = true;
+      break;
+    }
+  }
+  expect(exited).toBe(true);
 }
 
 async function createSource(root: string) {
@@ -180,6 +192,49 @@ test("aborts a running clone before removing its staging directory", async () =>
       expect(error).toBe(reason);
       await expectChildExited(bin);
       expect(await readdir(join(home, "plugins"))).toEqual([]);
+    });
+  });
+}, 15_000);
+
+test("does not start Git when the signal was already aborted", async () => {
+  await withTempHome(async (home) => {
+    const controller = new AbortController();
+    const reason = new Error("Install canceled.");
+    controller.abort(reason);
+    await withFakeGit(home, `touch "\${0%/*}/started"`, async (bin) => {
+      const error = await runClone("source", "staging", { signal: controller.signal })
+        .catch((failure: unknown) => failure);
+      expect(error).toBe(reason);
+      expect(await readdir(bin)).toEqual(["git"]);
+    });
+  });
+});
+
+test("cleans up a child that keeps stderr open after Git exits", async () => {
+  await withTempHome(async (home) => {
+    await withFakeGit(home, `
+      sleep 10 &
+      child=$!
+      printf '%s\\n' "$child" > "\${0%/*}/child.pid"
+      exit 0
+    `, async (bin) => {
+      await runClone("source", "staging", { stallMs: 1_000 });
+      await expectChildExited(bin);
+    });
+  });
+}, 15_000);
+
+test("treats a lower counter as a restarted progress phase", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    const repo = await createSource(home);
+    await withFakeGit(home, `
+      printf 'Receiving objects: 80%% (80/100), 10 KiB | 100 KiB/s\\r' >&2
+      sleep 1.5
+      printf 'Receiving objects: 1%% (1/100), 1 KiB | 100 KiB/s\\r' >&2
+      sleep 1.2
+    `, async () => {
+      expect(await installPlugin(home, repo, { stallMs: 2_000 })).toBe("installed");
     });
   });
 }, 15_000);
