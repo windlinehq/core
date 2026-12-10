@@ -71,3 +71,30 @@ test("keeps Git diagnostics and escapes controls", () => {
     "fatal: repository 'missing-source' does not exist\\u{a}remote: \\u{1b}[31mmessage\\u{202e}",
   );
 });
+
+test("parses colored remote prefixes, phases with no counts, and filtering progress", () => {
+  const parser = new GitProgressParser();
+  expect(parser.feed("\u001b[32mremote:\u001b[0m \u001b[1mFiltering content\u001b[0m: 45%\r"))
+    .toEqual([{ phase: "Filtering content", percent: 45, finished: false }]);
+  expect(parser.feed("Receiving objects: 100% (12/12), 1.20 KiB | 1.20 KiB/s, done.\r"))
+    .toEqual([{
+      phase: "Receiving objects", percent: 100, done: 12, total: 12,
+      bytes: Math.round(1.20 * 1024), bytesPerSecond: Math.round(1.20 * 1024), finished: true,
+    }]);
+});
+
+test("bounds unfinished lines and retained diagnostics", () => {
+  const parser = new GitProgressParser();
+  parser.feed("x".repeat(100_000));
+  parser.feed("y".repeat(100_000));
+  expect(parser.feed("\nfatal: final diagnostic")).toEqual([]);
+  parser.finish();
+  expect(parser.errorText).toContain("[Git output line omitted]");
+  expect(parser.errorText).toContain("fatal: final diagnostic");
+  expect(parser.errorText.length).toBeLessThan(100_000);
+
+  const flood = new GitProgressParser();
+  flood.feed("error: repeated\n".repeat(20_000));
+  expect(flood.errorText.length).toBeLessThan(100_000);
+  expect(flood.errorText).toContain("[earlier Git output omitted]");
+});

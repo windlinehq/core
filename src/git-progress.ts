@@ -8,6 +8,7 @@ const phases = [
   "Resolving deltas",
   "Checking objects",
   "Updating files",
+  "Filtering content",
 ] as const;
 
 export type GitProgressPhase = typeof phases[number];
@@ -23,24 +24,28 @@ export interface GitProgressEvent {
 }
 
 const progressLine = new RegExp(`^(?:remote: )?(${phases.join("|")}): +(.+)$`);
-const counts = /^(?:(\d+)% \((\d+)\/(\d+)\)|(\d+))(?:, (.+))?$/;
+const counts = /^(?:(\d+)%(?: \((\d+)\/(\d+)\))?|(\d+))(?:, (.+))?$/;
 const byteUnits = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
 const quantity = "(\\d+(?:\\.\\d+)?) (B|" + byteUnits.join("|") + ")";
 const transfer = new RegExp(`^${quantity}(?: \\| ${quantity}/s)?$`);
+const ansi = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+const MAX_LINE_CHARS = 4_096;
+const MAX_DIAGNOSTIC_CHARS = 16_384;
 
 function inBytes(value: string, unit: string): number {
   return Math.round(Number(value) * 1024 ** (unit === "B" ? 0 : byteUnits.indexOf(unit)));
 }
 
 function parseLine(line: string): GitProgressEvent | undefined {
-  const match = progressLine.exec(line.trimEnd());
+  const match = progressLine.exec(line.replace(ansi, "").trimEnd());
   if (!match) return;
   const [, phase, body] = match;
   const finished = body.endsWith(", done.");
   const countMatch = counts.exec(finished ? body.slice(0, -", done.".length) : body);
   if (!countMatch) return;
   const [, percent, done, total, count, sizeAndRate] = countMatch;
-  const event: GitProgressEvent = { phase: phase as GitProgressPhase, done: Number(done ?? count), finished };
+  const event: GitProgressEvent = { phase: phase as GitProgressPhase, finished };
+  if (done !== undefined || count !== undefined) event.done = Number(done ?? count);
   if (percent !== undefined) event.percent = Number(percent);
   if (total !== undefined) event.total = Number(total);
   if (sizeAndRate !== undefined) {
@@ -55,32 +60,86 @@ function parseLine(line: string): GitProgressEvent | undefined {
 
 export class GitProgressParser {
   private pending = "";
+  private discardingLine = false;
   private progressEndedWithCr = false;
   private readonly diagnostics: string[] = [];
+  private diagnosticsHead = 0;
+  private diagnosticsLength = 0;
+  private diagnosticsTruncated = false;
 
   get errorText(): string {
-    return terminalLine(this.diagnostics.join("").trim());
+    const prefix = this.diagnosticsTruncated ? "[earlier Git output omitted] " : "";
+    return terminalLine(prefix + this.diagnostics.slice(this.diagnosticsHead).join("").trim());
+  }
+
+  private appendDiagnostic(text: string): void {
+    if (!text) return;
+    this.diagnostics.push(text);
+    this.diagnosticsLength += text.length;
+    let excess = this.diagnosticsLength - MAX_DIAGNOSTIC_CHARS;
+    if (excess <= 0) return;
+    this.diagnosticsTruncated = true;
+    while (excess > 0) {
+      const first = this.diagnostics[this.diagnosticsHead];
+      if (first.length <= excess) {
+        excess -= first.length;
+        this.diagnosticsLength -= first.length;
+        this.diagnosticsHead++;
+      } else {
+        this.diagnostics[this.diagnosticsHead] = first.slice(excess);
+        this.diagnosticsLength -= excess;
+        excess = 0;
+      }
+    }
+    if (this.diagnosticsHead > 1_024 && this.diagnosticsHead * 2 > this.diagnostics.length) {
+      this.diagnostics.splice(0, this.diagnosticsHead);
+      this.diagnosticsHead = 0;
+    }
   }
 
   feed(chunk: string): GitProgressEvent[] {
     const parts = (this.pending + chunk).split(/([\r\n])/);
-    this.pending = parts.pop()!;
+    const pending = parts.pop()!;
+    this.pending = "";
     const events: GitProgressEvent[] = [];
     for (let index = 0; index < parts.length; index += 2) {
       const line = parts[index];
       const ending = parts[index + 1];
+      if (this.discardingLine) {
+        if (ending !== undefined) this.discardingLine = false;
+        this.progressEndedWithCr = false;
+        continue;
+      }
+      if (line.length > MAX_LINE_CHARS) {
+        this.appendDiagnostic("[Git output line omitted]");
+        if (ending === undefined) this.discardingLine = true;
+        this.progressEndedWithCr = false;
+        continue;
+      }
       const skipLf = this.progressEndedWithCr && line === "" && ending === "\n";
       const event = parseLine(line);
       this.progressEndedWithCr = event !== undefined && ending === "\r";
       if (event) events.push(event);
-      else if (!skipLf) this.diagnostics.push(line, ending);
+      else if (!skipLf) {
+        this.appendDiagnostic(line);
+        if (ending !== undefined) this.appendDiagnostic(ending);
+      }
+    }
+    if (!this.discardingLine && pending.length <= MAX_LINE_CHARS) this.pending = pending;
+    else if (!this.discardingLine) {
+      this.appendDiagnostic("[Git output line omitted]");
+      this.discardingLine = true;
     }
     return events;
   }
 
   finish(): GitProgressEvent[] {
+    if (this.discardingLine) {
+      this.pending = "";
+      return [];
+    }
     const event = parseLine(this.pending);
-    if (!event) this.diagnostics.push(this.pending);
+    if (!event) this.appendDiagnostic(this.pending);
     this.pending = "";
     return event ? [event] : [];
   }
