@@ -1,6 +1,13 @@
 import { scopes } from "@windline/sdk";
 import type { CallInfo, PluginManifest, ScopeHandle, ScopeRef } from "@windline/sdk";
 
+const objectCreate = Object.create;
+const objectDefineProperty = Object.defineProperty;
+const objectFreeze = Object.freeze;
+const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const reflectApply = Reflect.apply;
+const reflectOwnKeys = Reflect.ownKeys;
+
 export function checkScopeCardinality(manifests: PluginManifest[]): void {
   const providerByName = new Map<string, string>();
   for (const manifest of manifests) {
@@ -28,7 +35,7 @@ export function readScopeImplementations(provides: ScopeRef[], scopes: unknown):
   if (!isObject(declared)) throw new Error("The scopes field must be an object.");
 
   const refs = new Set<string>(provides);
-  for (const ref of Reflect.ownKeys(declared)) {
+  for (const ref of reflectOwnKeys(declared)) {
     if (typeof ref !== "string" || !refs.has(ref)) {
       throw new Error(`Unexpected implementation for scope ${JSON.stringify(String(ref))}.`);
     }
@@ -36,12 +43,12 @@ export function readScopeImplementations(provides: ScopeRef[], scopes: unknown):
 
   const implementations = new Map<ScopeRef, object>();
   for (const ref of provides) {
-    const property = Object.getOwnPropertyDescriptor(declared, ref);
+    const property = objectGetOwnPropertyDescriptor(declared, ref);
     if (!property) throw new Error(`Missing implementation for scope "${ref}".`);
     const implementation: unknown = property.value;
     if (!isObject(implementation)) throw new Error(`Implementation for scope "${ref}" must be an object.`);
-    for (const method of Reflect.ownKeys(implementation)) {
-      if (typeof Object.getOwnPropertyDescriptor(implementation, method)?.value !== "function") {
+    for (const method of reflectOwnKeys(implementation)) {
+      if (typeof objectGetOwnPropertyDescriptor(implementation, method)?.value !== "function") {
         throw new Error(`Method ${JSON.stringify(String(method))} of scope "${ref}" must be a function.`);
       }
     }
@@ -74,27 +81,36 @@ export function createScopeRegistry() {
 
   async function dispatch(ref: ScopeRef, caller: string, method: string, args: unknown[]): Promise<unknown> {
     const { name, implementation } = providerFor(ref);
-    const fn = Object.getOwnPropertyDescriptor(implementation, method)?.value;
+    const fn = objectGetOwnPropertyDescriptor(implementation, method)?.value;
     if (typeof fn !== "function") {
       throw new Error(`Provider ${JSON.stringify(name)} for scope "${ref}" has no method ${JSON.stringify(method)}.`);
     }
-    // Stamp the caller at event dispatch when the event bus is added.
-    const call: CallInfo = Object.freeze({ caller });
-    return Reflect.apply(fn, implementation, [call, ...args]);
+    const call = objectCreate(null) as CallInfo;
+    objectDefineProperty(call, "caller", { value: caller, enumerable: true });
+    objectFreeze(call);
+
+    const callArgs = [call];
+    for (let i = 0; i < args.length; i++) {
+      objectDefineProperty(callArgs, i + 1, { value: args[i], enumerable: true, configurable: true, writable: true });
+    }
+    return reflectApply(fn, implementation, callArgs);
   }
 
   function scope(ref: ScopeRef, caller: string): ScopeHandle {
-    return Object.freeze<ScopeHandle>({
-      call(method, ...args) {
-        return dispatch(ref, caller, method, args);
-      },
-      as(suffix) {
+    const handle = objectCreate(null) as ScopeHandle;
+    objectDefineProperty(handle, "call", {
+      value: (method: string, ...args: unknown[]) => dispatch(ref, caller, method, args),
+      enumerable: true,
+    });
+    objectDefineProperty(handle, "as", {
+      value: (suffix: string) => {
         if (typeof suffix !== "string" || suffix.length === 0) {
           throw new TypeError("Principal suffix must be a non-empty string.");
         }
         return scope(ref, `${caller}:${suffix}`);
       },
     });
+    return objectFreeze(handle);
   }
 
   function providers(ref: ScopeRef): string[] {
