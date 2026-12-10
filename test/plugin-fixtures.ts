@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { PluginManifest } from "@windline/sdk";
 
 export async function withTempHome(run: (home: string) => Promise<void>): Promise<void> {
@@ -25,4 +26,8 @@ export async function writePlugin(
   await writeFile(join(directory, "windline.json"), JSON.stringify(manifest));
   await writeFile(entry, source);
   return directory;
+}
+
+export function loadPlugin(directory: string) {
+  return import(pathToFileURL(join(directory, "main.ts")).href);
 }
