@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startCore } from "@windline/core";
@@ -19,6 +19,8 @@ test("creates a missing config.toml and gives plugins empty frozen records", asy
   await withTempHome(async (home) => {
     const first = await writePlugin(home, "first", {}, saveContext);
     const second = await writePlugin(home, "second", {}, saveContext);
+    await mkdir(join(home, "data", "first"), { recursive: true });
+    await writeFile(join(home, "data", "first", "settings.toml"), 'private = "plugin data"');
     const core = await startCore({ home });
     expect(core.rejected).toEqual([]);
     expect(await readFile(join(home, "config.toml"))).toHaveLength(0);
@@ -52,7 +54,18 @@ test("copies each slice, preserves the file bytes, and ignores other top-level v
     const scalar = await writePlugin(home, "scalar", {}, saveContext);
     const array = await writePlugin(home, "array", {}, saveContext);
     const date = await writePlugin(home, "date", {}, saveContext);
-    const expected = { nested: { level: 1, items: [{ label: "one" }] } };
+    const constructor = await writePlugin(home, "constructor", {}, saveContext);
+    const toString = await writePlugin(home, "toString", {}, saveContext);
+    const expected = {
+      nested: {
+        level: 1,
+        items: [{ label: "one" }],
+        constructor: "reserved key",
+        toString: "reserved key",
+        inline: { child: "inline" },
+      },
+      servers: [{ name: "one" }, { name: "two" }],
+    };
     const contents = Buffer.from([
       '# keep this comment',
       'scalar = "keep"',
@@ -61,9 +74,20 @@ test("copies each slice, preserves the file bytes, and ignores other top-level v
       '[first.nested]',
       'level = 1',
       'items = [{ label = "one" }]',
+      'constructor = "reserved key"',
+      'toString = "reserved key"',
+      'inline = { child = "inline" }',
+      '[[first.servers]]',
+      'name = "one"',
+      '[[first.servers]]',
+      'name = "two"',
       '[second]',
       'flags = [true, false]',
       'dates = [2000-01-02, 03:04:05, 2000-01-02T03:04:05, 2000-01-02T05:04:05+02:00]',
+      '[constructor]',
+      'value = "constructor"',
+      '[toString]',
+      'value = "toString"',
       '[absent]',
       'note = "keep"',
       '',
@@ -86,6 +110,8 @@ test("copies each slice, preserves the file bytes, and ignores other top-level v
     for (const directory of [scalar, array, date]) {
       expect((await loadPlugin(directory)).context.config).toEqual({});
     }
+    expect((await loadPlugin(constructor)).context.config.value).toBe("constructor");
+    expect((await loadPlugin(toString)).context.config.value).toBe("toString");
     expect(await readFile(path)).toEqual(contents);
 
     await core.stop();
@@ -187,20 +213,77 @@ test("rejects malformed TOML before importing or initializing plugins", async ()
   });
 });
 
+test("accepts a BOM and rejects invalid UTF-8 before importing plugins", async () => {
+  await withTempHome(async (home) => {
+    const bom = await writePlugin(home, "bom", {}, saveContext);
+    const path = join(home, "config.toml");
+    await writeFile(path, Buffer.from("\uFEFF[bom]\nvalue = 1\n"));
+
+    const core = await startCore({ home });
+    expect((await loadPlugin(bom)).context.config.value).toBe(1);
+    await core.stop();
+
+    const invalid = await writePlugin(home, "invalid", {}, `
+      import { writeFile } from "node:fs/promises";
+      await writeFile(new URL("./imported", import.meta.url), "");
+      export default { init() {} };
+    `);
+    await writeFile(path, Buffer.from([0x5b, 0x69, 0x6e, 0x76, 0x61, 0x6c, 0x69, 0x64, 0x5d, 0x0a, 0x76, 0x61, 0x6c, 0x75, 0x65, 0x3d, 0x22, 0xff, 0x22]));
+    await expect(startCore({ home })).rejects.toThrow("Invalid config.toml.");
+    expect(existsSync(join(invalid, "imported"))).toBe(false);
+  });
+});
+
+test("rejects oversized and deeply nested config files before importing plugins", async () => {
+  await withTempHome(async (home) => {
+    const directory = await writePlugin(home, "example", {}, `
+      import { writeFile } from "node:fs/promises";
+      await writeFile(new URL("./imported", import.meta.url), "");
+      export default { init() {} };
+    `);
+    const path = join(home, "config.toml");
+    await writeFile(path, Buffer.alloc(1024 * 1024 + 1, 0x20));
+    await expect(startCore({ home })).rejects.toThrow("Invalid config.toml. File exceeds the 1 MiB limit.");
+
+    const deep = `[example]\nvalue = ${"[".repeat(50_000)}0${"]".repeat(50_000)}`;
+    await writeFile(path, deep);
+    await expect(startCore({ home })).rejects.toThrow("Invalid config.toml.");
+    expect(existsSync(join(directory, "imported"))).toBe(false);
+  });
+});
+
+test("rejects TOML integers outside Bun's lossless number range before plugin imports", async () => {
+  await withTempHome(async (home) => {
+    const directory = await writePlugin(home, "example", {}, `
+      import { writeFile } from "node:fs/promises";
+      await writeFile(new URL("./imported", import.meta.url), "");
+      export default { init() {} };
+    `);
+    await writeFile(join(home, "config.toml"), "[example]\nvalue = 9223372036854775807\n");
+
+    await expect(startCore({ home })).rejects.toThrow("Invalid config.toml.");
+    expect(existsSync(join(directory, "imported"))).toBe(false);
+  });
+});
+
 test("returns deep frozen schema copies for currently started plugins with declarations", async () => {
   await withTempHome(async (home) => {
     const schema = { unusual: [{ value: null, extra: [false] }] };
     await writePlugin(home, "declared", { config: schema });
     await writePlugin(home, "__proto__", { config: {} });
+    await writePlugin(home, "constructor", { config: { value: "constructor" } });
+    await writePlugin(home, "toString", { config: { value: "toString" } });
     await writePlugin(home, "omitted");
     await writePlugin(home, "blocked", { config: {}, require: ["missing@1"] });
     await writePlugin(home, "failed", { config: {} }, 'export default { init() { throw new Error("Init failed."); } };');
     const core = await startCore({ home, log() {} });
     const schemas = core.schemas();
-    expect(Object.keys(schemas).sort()).toEqual(["__proto__", "declared"]);
+    expect(Object.keys(schemas).sort()).toEqual(["__proto__", "constructor", "declared", "toString"]);
     expect(Object.getPrototypeOf(schemas)).toBeNull();
     expect(schemas.__proto__).toEqual({});
+    expect(schemas["constructor"]).toEqual({ value: "constructor" });
     expect(schemas.declared).toEqual(schema);
+    expect(schemas["toString"]).toEqual({ value: "toString" });
     const declared = schemas.declared as typeof schema;
     for (const value of [schemas, declared, declared.unusual, declared.unusual[0], declared.unusual[0].extra]) {
       expect(Object.isFrozen(value)).toBe(true);
@@ -213,7 +296,7 @@ test("returns deep frozen schema copies for currently started plugins with decla
     expect(core.schemas().declared).not.toBe(declared);
 
     await core.crash("declared", "Example crash.");
-    expect(Object.keys(core.schemas())).toEqual(["__proto__"]);
+    expect(Object.keys(core.schemas()).sort()).toEqual(["__proto__", "constructor", "toString"]);
     expect(schemas.declared).toEqual(schema);
     await core.stop();
     expect(core.schemas()).toEqual({});
@@ -289,5 +372,23 @@ test("uses console.error by default for plugin logs", async () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+test("a throwing configured logger does not interrupt core bookkeeping", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "failed", {}, 'export default { init({ log }) { log("Start."); } };');
+    await writePlugin(home, "started", {}, saveContext);
+
+    const core = await startCore({ home, log() { throw new Error("Logger failed."); } });
+    expect(core.rejected).toEqual([
+      { name: "failed", reason: "Plugin failed to start. Logger failed." },
+    ]);
+    expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["started"]);
+
+    await core.crash("started", "Example crash.");
+    expect(core.crashed).toEqual([{ name: "started", reason: "Example crash." }]);
+    expect(core.plugins).toEqual([]);
+    await core.stop();
   });
 });
