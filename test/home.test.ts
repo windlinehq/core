@@ -113,7 +113,7 @@ test("creates a plugin data directory and preserves its contents on repeat calls
 });
 
 test.each([
-  "", ".", "..", "../example", "example/child", "example\\child", "/example", "C:example", ".. ", "example\0",
+  "", ".", "..", "../example", "example/child", "example\\child", "/example", "C:example", "plugin:child", ".. ", "example\0",
 ])("rejects invalid plugin name %j", async (name) => {
   await withTempDir(async (home) => {
     expect(() => pluginDataDir(home, name)).toThrow("Invalid plugin name");

@@ -5,8 +5,18 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startCore } from "@windline/core";
 import { scopes } from "@windline/sdk";
-import type { PluginManifest, ScopeRef } from "@windline/sdk";
+import type { CallInfo, PluginManifest, ScopeHandle, ScopeImplementation, ScopeRef } from "@windline/sdk";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
+
+const callerTypeCheck = {
+  identify(call: CallInfo, value: string) {
+    return `${call.caller}:${value}`;
+  },
+} satisfies ScopeImplementation;
+const handleTypeCheck: ScopeHandle = {
+  call: async (_method, ...args) => args[0],
+  as: () => handleTypeCheck,
+};
 
 test("lists started providers and consumers by scope ref", async () => {
   await withTempHome(async (home) => {
