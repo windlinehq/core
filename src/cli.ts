@@ -89,7 +89,8 @@ export async function runCli(
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
     if (repo !== undefined) {
-      const name = await installPlugin(home, repo, options);
+      const cloneOptions = options?.stallMs === undefined ? undefined : { stallMs: options.stallMs };
+      const name = await installPlugin(home, repo, cloneOptions);
       io.out(terminalLine(`Installed plugin ${JSON.stringify(name)}.`));
       return 0;
     }
