@@ -73,7 +73,7 @@ export async function startCore(options: { home?: string; log?: (message: string
           if (!dependencies.has(ref)) {
             throw new Error(`Plugin ${JSON.stringify(name)} did not declare scope "${ref}" in require or want.`);
           }
-          return registry.scope(ref);
+          return registry.scope(ref, `plugin:${name}`);
         },
       });
       registry.register(name, implementations, dependencies);

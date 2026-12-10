@@ -1,5 +1,5 @@
 import { scopes } from "@windline/sdk";
-import type { PluginManifest, ScopeHandle, ScopeRef } from "@windline/sdk";
+import type { CallInfo, PluginManifest, ScopeHandle, ScopeRef } from "@windline/sdk";
 
 export function checkScopeCardinality(manifests: PluginManifest[]): void {
   const providerByName = new Map<string, string>();
@@ -72,14 +72,29 @@ export function createScopeRegistry() {
     return providers[0];
   }
 
-  async function dispatch(ref: ScopeRef, method: string, args: unknown[]): Promise<unknown> {
+  async function dispatch(ref: ScopeRef, caller: string, method: string, args: unknown[]): Promise<unknown> {
     const { name, implementation } = providerFor(ref);
     const fn = Object.getOwnPropertyDescriptor(implementation, method)?.value;
     if (typeof fn !== "function") {
       throw new Error(`Provider ${JSON.stringify(name)} for scope "${ref}" has no method ${JSON.stringify(method)}.`);
     }
-    // Section 4 will stamp the caller here.
-    return Reflect.apply(fn, implementation, args);
+    // Stamp the caller at event dispatch when the event bus is added.
+    const call: CallInfo = Object.freeze({ caller });
+    return Reflect.apply(fn, implementation, [call, ...args]);
+  }
+
+  function scope(ref: ScopeRef, caller: string): ScopeHandle {
+    return Object.freeze<ScopeHandle>({
+      call(method, ...args) {
+        return dispatch(ref, caller, method, args);
+      },
+      as(suffix) {
+        if (typeof suffix !== "string" || suffix.length === 0) {
+          throw new TypeError("Principal suffix must be a non-empty string.");
+        }
+        return scope(ref, `${caller}:${suffix}`);
+      },
+    });
   }
 
   function providers(ref: ScopeRef): string[] {
@@ -100,9 +115,7 @@ export function createScopeRegistry() {
     hasProvider(ref: ScopeRef): boolean {
       return (entries.get(ref)?.providers.length ?? 0) > 0;
     },
-    scope(ref: ScopeRef): ScopeHandle {
-      return { call: (method, ...args) => dispatch(ref, method, args) };
-    },
+    scope,
     providers,
     consumers,
     listScopes() {

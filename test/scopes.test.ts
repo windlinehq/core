@@ -98,13 +98,13 @@ test("calls sync and async provider methods with the given arguments", async () 
       export default {
         scopes: {
           "example@1": {
-            combine(input: unknown, label: string) {
-              return { input, label: this.format(label) };
+            combine(call: unknown, input: unknown, label: string) {
+              return { input, label: this.format(call, label) };
             },
-            format(label: string) {
+            format(_call: unknown, label: string) {
               return label.toUpperCase();
             },
-            async later(input: unknown) {
+            async later(_call: unknown, input: unknown) {
               return input;
             },
           },
@@ -150,7 +150,7 @@ test("calls a wanted scope after its provider starts", async () => {
     `);
     await writePlugin(home, "provider", { provides: ["example@1"] }, `
       export default {
-        scopes: { "example@1": { run() { return "provider result"; } } },
+        scopes: { "example@1": { run(_call: unknown) { return "provider result"; } } },
         init() {},
       };
     `);
@@ -204,12 +204,12 @@ test.each(callErrors)("reports %s", async (_description, fields, ref, method, me
   await withTempHome(async (home) => {
     const implementation = method === "inherited"
       ? `
-        const inherited = { inherited() { return "not declared"; } };
+        const inherited = { inherited(_call: unknown) { return "not declared"; } };
         const scope = Object.create(inherited);
-        scope.run = () => {};
+        scope.run = (_call: unknown) => {};
         export default { scopes: { "example@1": scope }, init() {} };
       `
-      : 'export default { scopes: { "example@1": { run() {} } }, init() {} };';
+      : 'export default { scopes: { "example@1": { run(_call: unknown) {} } }, init() {} };';
     await writePlugin(home, "a-provider", { provides: ["example@1"] }, implementation);
     await writePlugin(home, "b-consumer", fields, `
       export default {
@@ -238,7 +238,7 @@ test("provider method errors reject calls without stopping core", async () => {
     `);
     await writePlugin(home, "provider", { provides: ["example@1"] }, `
       export default {
-        scopes: { "example@1": { run() { throw new Error("provider failed"); } } },
+        scopes: { "example@1": { run(_call: unknown) { throw new Error("provider failed"); } } },
         init() {},
       };
     `);
@@ -289,13 +289,13 @@ test("calls the adapter for the exact version from one provider", async () => {
   await withTempHome(async (home) => {
     await writePlugin(home, "provider", { provides: ["agent@1", "agent@2"] }, `
       const agent2 = {
-        run(input: { text: string }) {
+        run(_call: { readonly caller: string }, input: { text: string }) {
           return "agent@2 " + input.text;
         },
       };
       const agent1 = {
-        run(text: string) {
-          return agent2.run({ text }).toUpperCase();
+        run(call: { readonly caller: string }, text: string) {
+          return agent2.run(call, { text }).toUpperCase();
         },
       };
       export default { scopes: { "agent@1": agent1, "agent@2": agent2 }, init() {} };

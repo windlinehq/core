@@ -10,10 +10,15 @@ export const scopes: readonly Readonly<ScopeMetadata>[];
 
 export type ScopeRef = `${string}@${bigint}`;
 
-export type ScopeImplementation = Record<string, (...args: never[]) => unknown>;
+export interface CallInfo {
+  readonly caller: string;
+}
+
+export type ScopeImplementation = Record<string, (call: CallInfo, ...args: never[]) => unknown>;
 
 export interface ScopeHandle {
-  call(method: string, ...args: unknown[]): Promise<unknown>;
+  readonly call: (method: string, ...args: unknown[]) => Promise<unknown>;
+  readonly as: (suffix: string) => ScopeHandle;
 }
 
 export interface PluginManifest {
