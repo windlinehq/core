@@ -1,15 +1,19 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
 import { lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureHome, startCore } from "@windline/core";
 import { runCli } from "../src/cli";
+import { parsePluginSource } from "../src/plugin-install";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 function git(cwd: string, ...args: string[]) {
   const result = Bun.spawnSync(["git", "-c", `core.hooksPath=${devNull}`, ...args], {
     cwd, stderr: "pipe", stdout: "ignore",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0",
+      GIT_CONFIG_PARAMETERS: undefined },
   });
   if (!result.success) throw new Error(result.stderr.toString());
 }
@@ -39,6 +43,12 @@ async function cli(home: string, ...args: string[]) {
   const err: string[] = [];
   const code = await runCli(args, { out: (line) => out.push(line), err: (line) => err.push(line) }, { home });
   return { code, out, err };
+}
+
+function installFromBin(home: string, source: string, env: NodeJS.ProcessEnv) {
+  return Bun.spawnSync([
+    process.execPath, join(import.meta.dir, "..", "bin", "windline.ts"), "plugin", "install", source,
+  ], { env: { ...process.env, WINDLINE_HOME: home, ...env }, stderr: "pipe", stdout: "pipe" });
 }
 
 test.each(["absolute path", "file URL"])("installs a plugin from a local %s", async (form) => {
@@ -72,32 +82,44 @@ test.each([
   "https://github.com/owner/repo",
   "https://github.com/owner/repo.git",
   "git@github.com:owner/repo.git",
-])("accepts %s and skips checkout hooks", async (source) => {
+])("accepts %s", (source) => {
+  expect(parsePluginSource(source)).toBe(source);
+});
+
+test("clones without templates or inherited Git configuration", async () => {
   await withInstallHome(async (home, repo) => {
     commitFixture(repo);
     const template = join(repo, "template");
     await mkdir(join(template, "hooks"), { recursive: true });
     const hook = join(template, "hooks", "post-checkout");
     await writeFile(hook, "#!/bin/sh\ntouch hook-ran\n", { mode: 0o755 });
-    const result = Bun.spawnSync([
-      process.execPath, join(import.meta.dir, "..", "bin", "windline.ts"), "plugin", "install", source,
-    ], {
-      env: {
-        ...process.env,
-        WINDLINE_HOME: home,
-        GIT_ALLOW_PROTOCOL: "file",
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: `url.${pathToFileURL(repo).href}.insteadOf`,
-        GIT_CONFIG_VALUE_0: source,
-        GIT_TEMPLATE_DIR: template,
-      },
-      stderr: "pipe",
-      stdout: "pipe",
+    const manifest = join(repo, "windline.json");
+    const result = installFromBin(home, repo, {
+      GIT_ALLOW_PROTOCOL: "file:ext",
+      GIT_CONFIG_GLOBAL: manifest,
+      GIT_CONFIG_NOSYSTEM: "0",
+      GIT_CONFIG_SYSTEM: manifest,
+      GIT_CONFIG_COUNT: "invalid",
+      GIT_CONFIG_PARAMETERS: "invalid",
+      GIT_TEMPLATE_DIR: template,
     });
     expect(result.stderr.toString()).toBe("");
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString().trim()).toBe('Installed plugin "installed".');
-    expect(await Bun.file(join(home, "plugins", "installed", "hook-ran")).exists()).toBe(false);
+    const installed = join(home, "plugins", "installed");
+    expect(await Bun.file(join(installed, "hook-ran")).exists()).toBe(false);
+    expect(await Bun.file(join(installed, ".git", "hooks", "post-checkout")).exists()).toBe(false);
+  });
+});
+
+test("narrows Git's inherited protocol list", async () => {
+  await withInstallHome(async (home, repo) => {
+    const bin = join(home, "core");
+    await writeFile(join(bin, "git"), '#!/bin/sh\nprintf "%s" "$GIT_ALLOW_PROTOCOL" >&2\nexit 1\n', { mode: 0o755 });
+    const result = installFromBin(home, repo, { PATH: bin, GIT_ALLOW_PROTOCOL: "file:https:ext:http" });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString().trim()).toBe("Cannot clone plugin source. file:https");
+    expect(await readdir(join(home, "plugins"))).toEqual([]);
   });
 });
 
@@ -165,6 +187,58 @@ test("reports clone failure and removes staging", async () => {
   });
 });
 
+test("removes staging when Git is missing from PATH", async () => {
+  await withInstallHome(async (home, repo) => {
+    const result = installFromBin(home, repo, { PATH: join(home, "core") });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("Cannot clone plugin source.");
+    expect(await readdir(join(home, "plugins"))).toEqual([]);
+  });
+});
+
+test.each(["rename", "mkdir"] as const)("cleans up after %s fails", async (operation) => {
+  await withInstallHome(async (home, repo) => {
+    commitFixture(repo);
+    const failure = spyOn(fs, operation).mockRejectedValueOnce(new Error("Filesystem error."));
+    try {
+      const result = await cli(home, "plugin", "install", repo);
+      expect(failure).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({
+        code: 1, out: [], err: [operation === "rename" ? "Filesystem error." :
+          "Cannot create the plugin data directory. Filesystem error."],
+      });
+    } finally {
+      failure.mockRestore();
+    }
+    expect(await readdir(join(home, "plugins"))).toEqual([]);
+    expect(await readdir(join(home, "data"))).toEqual([]);
+  });
+});
+
+test("escapes controls in Git diagnostics", async () => {
+  await withInstallHome(async (home, repo) => {
+    const bin = join(home, "core");
+    await writeFile(join(bin, "git"), "#!/bin/sh\nprintf 'first\\033[0m\\nsecond\\n' >&2\nexit 1\n", { mode: 0o755 });
+    const result = installFromBin(home, repo, { PATH: bin });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toBe("Cannot clone plugin source. first\\u{1b}[0m\\u{a}second\n");
+    expect(await readdir(join(home, "plugins"))).toEqual([]);
+  });
+});
+
+test("escapes controls in installed plugin names", async () => {
+  await withInstallHome(async (home, repo) => {
+    const name = "installed\u009b\u202e";
+    const quoted = '"installed\\u{9b}\\u{202e}"';
+    await writeFile(join(repo, "windline.json"), JSON.stringify({ name, entry: "main.ts" }));
+    commitFixture(repo);
+    expect(await cli(home, "plugin", "install", repo)).toEqual({
+      code: 0, out: [`Installed plugin ${quoted}.`], err: [],
+    });
+    expect(await cli(home, "plugin", "list")).toEqual({ code: 0, out: [`${quoted} ok`], err: [] });
+  });
+});
+
 test("keeps plugin data inside the home", async () => {
   await withInstallHome(async (home, repo) => {
     const data = join(home, "data");
@@ -182,22 +256,18 @@ test("keeps plugin data inside the home", async () => {
   });
 });
 
-test("rejects npm specs, other hosts, and option injection", async () => {
-  await withTempHome(async (home) => {
-    await ensureHome(home);
-    for (const source of [
-      "some-plugin", "@scope/name", "npm:example", "windline-foo", "./repo",
-      "https://127.0.0.1/owner/repo", "https://github.com@127.0.0.1/owner/repo",
-      "https://github.com/owner/../repo", "https://github.com/owner/repo?ref=main",
-      "git@github.com:owner/repo", "file://%", "--upload-pack=example", "-example",
-    ]) {
-      const result = await cli(home, "plugin", "install", source);
-      expect(result.code).toBe(1);
-      expect(result.out).toEqual([]);
-      expect(result.err[0]).toContain("Plugins install from GitHub URLs and are not on npm.");
-    }
-    expect(await readdir(join(home, "plugins"))).toEqual([]);
-  });
+test("rejects unsupported sources", () => {
+  for (const source of [
+    "some-plugin", "@scope/name", "npm:example", "windline-foo", "./repo",
+    "https://127.0.0.1/owner/repo", "https://github.com@127.0.0.1/owner/repo",
+    "https://@github.com/owner/repo", "https://github.com/owner/../repo", "https://github.com/owner/repo?ref=main",
+    "https://github.com/owner/%72epo", "https://g\u0456thub.com/owner/repo", "https://github.com/owner/repo\n",
+    "http://github.com/owner/repo", "git://github.com/owner/repo", "ssh://127.0.0.1/owner/repo", "ext::source",
+    "git@github.com:owner/repo", "127.0.0.1:owner/repo.git", "--upload-pack=example", "-example",
+    "file://%", "file://127.0.0.1/repo", "file:///%00repo", "file:///repo%0a", "file:///repo\t",
+  ]) {
+    expect(() => parsePluginSource(source)).toThrow("Plugins install from GitHub URLs and are not on npm.");
+  }
 });
 
 test("requires an existing home for plugin install", async () => {
