@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { PluginDefinition, ScopeRef } from "@windline/sdk";
 import { ensureHome, ensurePluginDataDir, resolveHome } from "./home";
 import { readPluginManifest } from "./manifest";
+import { checkScopeCardinality, createScopeRegistry, readScopeImplementations } from "./scopes";
 
 type ValidatedPlugin = Awaited<ReturnType<typeof readPluginManifest>>;
 type RegisteredPlugin = ValidatedPlugin & { dataDir: string };
@@ -21,7 +22,7 @@ export async function startCore(options: { home?: string; log?: (message: string
   const log = options.log ?? console.error;
   const plugins: Pick<RegisteredPlugin, "manifest" | "dataDir">[] = [];
   const rejected: { name: string; reason: string }[] = [];
-  const registry = new Map<ScopeRef, string[]>();
+  const registry = createScopeRegistry();
 
   function reject(name: string, reason: string) {
     rejected.push({ name, reason });
@@ -38,6 +39,7 @@ export async function startCore(options: { home?: string; log?: (message: string
       reject(folder, errorMessage(error));
     }
   }
+  checkScopeCardinality(valid.map(({ manifest }) => manifest));
 
   const pending: RegisteredPlugin[] = [];
   for (const plugin of valid) {
@@ -50,7 +52,7 @@ export async function startCore(options: { home?: string; log?: (message: string
   }
 
   while (pending.length > 0) {
-    const next = pending.findIndex(({ manifest }) => manifest.require.every((scope) => registry.has(scope)));
+    const next = pending.findIndex(({ manifest }) => manifest.require.every(registry.hasProvider));
     if (next === -1) break;
 
     const [{ manifest, entryPath, dataDir }] = pending.splice(next, 1);
@@ -60,24 +62,31 @@ export async function startCore(options: { home?: string; log?: (message: string
       if (typeof definition !== "object" || definition === null || typeof definition.init !== "function") {
         throw new Error("Entry module must default export an object with an init function.");
       }
-      const missingWantedScopes = manifest.want.filter((scope) => !registry.has(scope));
-      await definition.init({ name, dataDir, missingWantedScopes });
+      const implementations = readScopeImplementations(manifest.provides, definition.scopes);
+      const dependencies = new Set([...manifest.require, ...manifest.want]);
+      const missingWantedScopes = manifest.want.filter((scope) => !registry.hasProvider(scope));
+      await definition.init({
+        name,
+        dataDir,
+        missingWantedScopes,
+        scope(ref: ScopeRef) {
+          if (!dependencies.has(ref)) {
+            throw new Error(`Plugin ${JSON.stringify(name)} did not declare scope "${ref}" in require or want.`);
+          }
+          return registry.scope(ref);
+        },
+      });
+      registry.register(name, implementations, dependencies);
     } catch (error) {
       reject(name, `Plugin failed to start. ${errorMessage(error)}`);
       continue;
     }
 
     plugins.push({ manifest, dataDir });
-    // Section 3 will check how many providers a scope allows.
-    for (const scope of manifest.provides) {
-      const providers = registry.get(scope) ?? [];
-      providers.push(name);
-      registry.set(scope, providers);
-    }
   }
 
   for (const { manifest } of pending) {
-    const missing = manifest.require.filter((scope) => !registry.has(scope));
+    const missing = manifest.require.filter((scope) => !registry.hasProvider(scope));
     reject(manifest.name, `No started provider for required scopes ${missing.join(", ")}.`);
   }
 
@@ -85,8 +94,8 @@ export async function startCore(options: { home?: string; log?: (message: string
     home,
     plugins,
     rejected,
-    providers(scope: ScopeRef): string[] {
-      return [...(registry.get(scope) ?? [])];
-    },
+    providers: registry.providers,
+    consumers: registry.consumers,
+    listScopes: registry.listScopes,
   };
 }

@@ -1,0 +1,113 @@
+import { scopes } from "@windline/sdk";
+import type { PluginManifest, ScopeHandle, ScopeRef } from "@windline/sdk";
+
+export function checkScopeCardinality(manifests: PluginManifest[]): void {
+  const providerByName = new Map<string, string>();
+  for (const manifest of manifests) {
+    for (const ref of manifest.provides ?? []) {
+      const name = ref.slice(0, ref.indexOf("@"));
+      const cardinality = scopes.find((scope) => scope.name === name)?.cardinality ?? "single";
+      if (cardinality === "multiple") continue;
+
+      const first = providerByName.get(name);
+      if (first !== undefined && first !== manifest.name) {
+        // Disabling a provider needs a priority rule from the owner.
+        throw new Error(`Scope "${name}" allows one provider. Plugins ${JSON.stringify(first)} and ${JSON.stringify(manifest.name)} both provide it.`);
+      }
+      providerByName.set(name, manifest.name);
+    }
+  }
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function readScopeImplementations(provides: ScopeRef[], scopes: unknown): Map<ScopeRef, object> {
+  const declared = scopes === undefined ? {} : scopes;
+  if (!isObject(declared)) throw new Error("The scopes field must be an object.");
+
+  const refs = new Set<string>(provides);
+  for (const ref of Reflect.ownKeys(declared)) {
+    if (typeof ref !== "string" || !refs.has(ref)) {
+      throw new Error(`Unexpected implementation for scope ${JSON.stringify(String(ref))}.`);
+    }
+  }
+
+  const implementations = new Map<ScopeRef, object>();
+  for (const ref of provides) {
+    const property = Object.getOwnPropertyDescriptor(declared, ref);
+    if (!property) throw new Error(`Missing implementation for scope "${ref}".`);
+    const implementation: unknown = property.value;
+    if (!isObject(implementation)) throw new Error(`Implementation for scope "${ref}" must be an object.`);
+    for (const method of Reflect.ownKeys(implementation)) {
+      if (typeof Object.getOwnPropertyDescriptor(implementation, method)?.value !== "function") {
+        throw new Error(`Method ${JSON.stringify(String(method))} of scope "${ref}" must be a function.`);
+      }
+    }
+    implementations.set(ref, implementation);
+  }
+  return implementations;
+}
+
+type Provider = { name: string; implementation: object };
+type ScopeEntry = { providers: Provider[]; consumers: string[] };
+
+export function createScopeRegistry() {
+  const entries = new Map<ScopeRef, ScopeEntry>();
+
+  function entryFor(ref: ScopeRef): ScopeEntry {
+    let entry = entries.get(ref);
+    if (!entry) {
+      entry = { providers: [], consumers: [] };
+      entries.set(ref, entry);
+    }
+    return entry;
+  }
+
+  function providerFor(ref: ScopeRef): Provider {
+    const providers = entries.get(ref)?.providers ?? [];
+    if (providers.length === 0) throw new Error(`No started provider for scope "${ref}".`);
+    if (providers.length > 1) throw new Error(`Scope "${ref}" has multiple started providers.`);
+    return providers[0];
+  }
+
+  async function dispatch(ref: ScopeRef, method: string, args: unknown[]): Promise<unknown> {
+    const { name, implementation } = providerFor(ref);
+    const fn = Object.getOwnPropertyDescriptor(implementation, method)?.value;
+    if (typeof fn !== "function") {
+      throw new Error(`Provider ${JSON.stringify(name)} for scope "${ref}" has no method ${JSON.stringify(method)}.`);
+    }
+    // Section 4 will stamp the caller here.
+    return Reflect.apply(fn, implementation, args);
+  }
+
+  function providers(ref: ScopeRef): string[] {
+    return entries.get(ref)?.providers.map(({ name }) => name) ?? [];
+  }
+
+  function consumers(ref: ScopeRef): string[] {
+    return [...(entries.get(ref)?.consumers ?? [])];
+  }
+
+  return {
+    register(name: string, implementations: Map<ScopeRef, object>, dependencies: Set<ScopeRef>) {
+      for (const [ref, implementation] of implementations) {
+        entryFor(ref).providers.push({ name, implementation });
+      }
+      for (const ref of dependencies) entryFor(ref).consumers.push(name);
+    },
+    hasProvider(ref: ScopeRef): boolean {
+      return (entries.get(ref)?.providers.length ?? 0) > 0;
+    },
+    scope(ref: ScopeRef): ScopeHandle {
+      providerFor(ref);
+      return { call: (method, ...args) => dispatch(ref, method, args) };
+    },
+    providers,
+    consumers,
+    listScopes() {
+      return Array.from(entries.keys(), (ref) => ({ ref, providers: providers(ref), consumers: consumers(ref) }));
+    },
+  };
+}

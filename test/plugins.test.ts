@@ -19,6 +19,7 @@ test("loads a TypeScript plugin in core's process and registers all its scopes",
       import { join } from "node:path";
 
       export default {
+        scopes: { "first@1": {}, "second@2": {} },
         async init(context: { dataDir: string }) {
           await writeFile(join(context.dataDir, "init.json"), JSON.stringify({ pid: process.pid, context }));
         },
@@ -118,6 +119,7 @@ test("registers valid plugins and skips missing required scopes transitively", a
     await writePlugin(home, "provider", { provides: ["base@2"] }, `
       import { stat } from "node:fs/promises";
       export default {
+        scopes: { "base@2": {} },
         async init() {
           await stat(new URL("../../data/blocked", import.meta.url));
           await stat(new URL("../../data/consumer", import.meta.url));
@@ -138,8 +140,10 @@ test("registers valid plugins and skips missing required scopes transitively", a
 
 test("starts required providers first and reports wanted scopes missing at init", async () => {
   await withTempHome(async (home) => {
-    await writePlugin(home, "z-provider", { provides: ["feature@1"] });
-    await writePlugin(home, "y-provider", { provides: ["feature@1", "available@1"] });
+    await writePlugin(home, "z-provider", { provides: ["separate@1"] },
+      'export default { scopes: { "separate@1": {} }, init() {} };');
+    await writePlugin(home, "y-provider", { provides: ["feature@1", "available@1"] },
+      'export default { scopes: { "feature@1": {}, "available@1": {} }, init() {} };');
     await writePlugin(home, "a-consumer", {
       require: ["feature@1"],
       want: ["available@1", "absent@1", "later@1"],
@@ -152,14 +156,17 @@ test("starts required providers first and reports wanted scopes missing at init"
         },
       };
     `);
-    await writePlugin(home, "z-later", { provides: ["later@1"] });
+    await writePlugin(home, "z-later", { provides: ["later@1"] },
+      'export default { scopes: { "later@1": {} }, init() {} };');
 
     const core = await startCore({ home });
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual([
       "y-provider", "a-consumer", "z-later", "z-provider",
     ]);
     expect(core.rejected).toEqual([]);
-    expect(core.providers("feature@1")).toEqual(["y-provider", "z-provider"]);
+    expect(core.providers("feature@1")).toEqual(["y-provider"]);
+    expect(core.providers("separate@1")).toEqual(["z-provider"]);
+    expect(core.providers("later@1")).toEqual(["z-later"]);
     expect(JSON.parse(await readFile(join(home, "data", "a-consumer", "wanted.json"), "utf8"))).toEqual([
       "absent@1", "later@1",
     ]);
@@ -186,7 +193,10 @@ test("isolates import and init failures and skips their dependents", async () =>
     await writePlugin(home, "a-import", {}, 'throw new Error("Import failed.");');
     await writePlugin(home, "b-export", {}, "export default {};");
     await writePlugin(home, "c-init", { provides: ["feature@1"] }, `
-      export default { async init() { throw new Error("Init failed."); } };
+      export default {
+        scopes: { "feature@1": {} },
+        async init() { throw new Error("Init failed."); },
+      };
     `);
     await writePlugin(home, "d-consumer", { require: ["feature@1"] });
     await writePlugin(home, "e-active", { entry: "main.js" });
