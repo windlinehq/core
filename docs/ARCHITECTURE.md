@@ -498,7 +498,7 @@ The furthest v1 got was a **Settings scope**. Every plugin with config provided 
 ### CLI and install flow
 
 - The `windline` CLI is near-embedded in core. It edits files (and git). It is essentially a convenient way to talk to core.
-- The original install story: `git clone windlinedev/windline-core && ./install.sh`, which sets up the `windline` CLI and core, followed by `windline plugin install <github url>` for each plugin (agent, context, github, codex, computer).
+- The original install story: `git clone windlinehq/core && ./install.sh`, which sets up the `windline` CLI and core, followed by `windline plugin install <github url>` for each plugin (agent, context, github, codex, computer).
 - Presets are bash scripts. There is no CodeRabbit preset yet.
 - Configuration is through `config.toml`. Agents can configure Windline themselves.
 

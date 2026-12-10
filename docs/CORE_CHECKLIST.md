@@ -1,6 +1,6 @@
 # Windline Core: Build Checklist (v2)
 
-Core-only build order for `windlinedev/core`. Derived from [ARCHITECTURE.md](./ARCHITECTURE.md) and the v2 interview notes.
+Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./ARCHITECTURE.md) and the v2 interview notes.
 
 **Runtime:** Bun + TypeScript.
 
@@ -14,7 +14,7 @@ Core-only build order for `windlinedev/core`. Derived from [ARCHITECTURE.md](./A
 
 ## 0. Repo setup
 
-- [ ] **Bun + TypeScript project** in `windlinedev/core`. *Acceptance:* `bun install` and `bun test` run clean on an empty test suite.
+- [ ] **Bun + TypeScript project** in `windlinehq/core`. *Acceptance:* `bun install` and `bun test` run clean on an empty test suite.
 - [ ] **Depend on `@windline/sdk` for scope shapes**, don't redefine them in core. *Acceptance:* core imports scope metadata types from the SDK; no scope definitions live in core.
 - [ ] **Write down core's non-goals** in the README. *Acceptance:* it lists no HTTP, no networking, no session storage, no reading of event contents, no scheduling/channels/UI, and no permission logic.
 
