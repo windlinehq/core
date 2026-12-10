@@ -26,12 +26,12 @@ Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./AR
 
 ## 2. Plugin loading and manifest
 
-- [ ] **Define the plugin manifest format** (name, entry point, provided scopes with versions, required/wanted scopes, hooks, requested permissions, config schema). *Acceptance:* the manifest is parsed and validated, and a bad manifest gives a clear error.
-- [ ] **Load Bun TypeScript plugins in core's process.** *Acceptance:* a plugin in `~/.windline/plugins/<name>` is imported and initialized by core.
-- [ ] **Check manifests before loading.** *Acceptance:* a plugin with a missing entry point or invalid scope declarations is rejected and logged, and core keeps running.
-- [ ] **Create each plugin's data directory** with `ensurePluginDataDir` when the plugin is installed or registered. *Acceptance:* `data/<plugin>` exists after the plugin is installed or registered, and core never reads or writes inside it.
-- [ ] **Let one plugin provide any number of scopes.** *Acceptance:* a plugin declaring two scopes is registered as the provider of both, as long as cardinality allows.
-- [ ] **Support `require` and `want` dependencies.** *Acceptance:* a plugin whose *required* scope has no provider doesn't start; a plugin missing a *wanted* scope starts and degrades.
+- [x] **Define the plugin manifest format** (name, entry point, provided scopes with versions, required/wanted scopes, hooks, requested permissions, config schema). *Acceptance:* the manifest is parsed and validated, and a bad manifest gives a clear error.
+- [x] **Load Bun TypeScript plugins in core's process.** *Acceptance:* a plugin in `~/.windline/plugins/<name>` is imported and initialized by core.
+- [x] **Check manifests before loading.** *Acceptance:* a plugin with a missing entry point or invalid scope declarations is rejected and logged, and core keeps running.
+- [x] **Create each plugin's data directory** with `ensurePluginDataDir` when the plugin is installed or registered. *Acceptance:* `data/<plugin>` exists after the plugin is installed or registered, and core never reads or writes inside it.
+- [x] **Let one plugin provide any number of scopes.** *Acceptance:* a plugin declaring two scopes is registered as the provider of both, as long as cardinality allows.
+- [x] **Support `require` and `want` dependencies.** *Acceptance:* a plugin whose *required* scope has no provider doesn't start; a plugin missing a *wanted* scope starts and degrades.
 - [ ] **Let core grant a newly installed plugin the permissions its manifest asks for** (recorded through the `iam` scope, not stored by core). *Acceptance:* manifest-requested grants show up for that plugin's principal. **(Open #8)**
 
 ## 3. Scope registry and matching
