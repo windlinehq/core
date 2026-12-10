@@ -1,0 +1,107 @@
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import type { PluginManifest, ScopeRef } from "@windline/sdk";
+import { pluginDataDir } from "./home";
+
+function isInside(directory: string, path: string): boolean {
+  const fromDirectory = relative(directory, path);
+  return fromDirectory !== "" && fromDirectory !== ".." &&
+    !fromDirectory.startsWith(`..${sep}`) && !isAbsolute(fromDirectory);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function readPluginManifest(home: string, folder: string) {
+  function invalid(field: string, reason: string): never {
+    throw new Error(`Plugin folder ${JSON.stringify(folder)}, field ${JSON.stringify(field)}. ${reason}`);
+  }
+
+  try {
+    pluginDataDir(home, folder);
+  } catch (error) {
+    invalid("name", (error as Error).message);
+  }
+
+  const directory = resolve(home, "plugins", folder);
+  const path = join(directory, "windline.json");
+  const file = await lstat(path).catch((error: NodeJS.ErrnoException) => invalid(
+    "windline.json",
+    error.code === "ENOENT" ? "Manifest file is missing." : "Cannot check the manifest file.",
+  ));
+  if (!file.isFile()) invalid("windline.json", "Expected a regular file.");
+  const source = await readFile(path, "utf8").catch(() => invalid("windline.json", "Cannot read the manifest file."));
+
+  let fields: unknown;
+  try {
+    fields = JSON.parse(source);
+  } catch {
+    invalid("windline.json", "Invalid JSON.");
+  }
+  if (!isObject(fields)) invalid("windline.json", "Expected a JSON object.");
+
+  const allowed = ["name", "entry", "provides", "require", "want", "hooks", "permissions", "config"];
+  for (const field of Object.keys(fields)) {
+    if (!allowed.includes(field)) invalid(field, "Unknown field.");
+  }
+
+  const { name, entry, config } = fields;
+  const entryExtensions = [".ts", ".js"];
+  if (typeof name !== "string") invalid("name", "Expected a string.");
+  if (name !== folder) invalid("name", "Must match the plugin folder name.");
+  if (typeof entry !== "string" || win32.parse(entry).root || !entryExtensions.includes(extname(entry))) {
+    invalid("entry", "Expected a relative path to a .ts or .js file.");
+  }
+  if (config !== undefined && !isObject(config)) invalid("config", "Expected a JSON object.");
+
+  function list(field: string, value: unknown): string[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.length > 0)) {
+      invalid(field, "Expected an array of non-empty strings.");
+    }
+    if (new Set(value).size !== value.length) invalid(field, "Duplicate entries are not allowed.");
+    return value;
+  }
+
+  function scopes(field: string, value: unknown): ScopeRef[] {
+    return list(field, value).map((scope) => {
+      if (!/^[a-z][a-z0-9-]*@[1-9][0-9]*$/.test(scope)) {
+        invalid(field, `Invalid scope reference ${JSON.stringify(scope)}. Expected a reference like example@1.`);
+      }
+      return scope as ScopeRef;
+    });
+  }
+
+  const manifest = {
+    name,
+    entry,
+    provides: scopes("provides", fields.provides),
+    require: scopes("require", fields.require),
+    want: scopes("want", fields.want),
+    hooks: list("hooks", fields.hooks),
+    permissions: list("permissions", fields.permissions),
+    ...(config === undefined ? {} : { config }),
+  } satisfies PluginManifest;
+
+  for (const field of ["require", "want"] as const) {
+    const ownScope = manifest[field].find((scope) => manifest.provides.includes(scope));
+    if (ownScope) invalid(field, `Plugin already provides ${ownScope}.`);
+  }
+
+  const declaredPath = resolve(directory, entry);
+  if (!isInside(directory, declaredPath)) invalid("entry", "Entry path must stay inside the plugin folder.");
+
+  const realDirectory = await realpath(directory).catch(() => invalid("entry", "Cannot resolve the plugin folder."));
+  const entryPath = await realpath(declaredPath).catch((error: NodeJS.ErrnoException) => invalid(
+    "entry",
+    error.code === "ENOENT" ? "Entry file is missing." : "Cannot resolve the entry path.",
+  ));
+  if (!isInside(realDirectory, entryPath)) invalid("entry", "Entry path must stay inside the plugin folder.");
+
+  const entryFile = await stat(entryPath).catch(() => invalid("entry", "Cannot check the entry file."));
+  if (!entryFile.isFile() || !entryExtensions.includes(extname(entryPath))) {
+    invalid("entry", "Expected a .ts or .js file.");
+  }
+  return { manifest, entryPath };
+}
