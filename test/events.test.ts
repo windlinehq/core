@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startCore } from "@windline/core";
-import type { PluginContext } from "@windline/sdk";
+import type { EventEnvelope, PluginContext } from "@windline/sdk";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 const hookKey = "agent@1:ToolRun";
@@ -275,6 +275,128 @@ test("end hooks finish after a run failure and emit rejects with the original er
     });
     expect(received).toHaveLength(2);
     expect(received[1].result).toBe(7);
+  });
+});
+
+test("handles unusual pre decisions without invoking decision getters", async () => {
+  await withTempHome(async (home) => {
+    const provider = await writeProvider(home);
+    const observer = await writePlugin(home, "observer", { hooks: [hookKey] }, `
+      export const decisions = new Map();
+      export default {
+        hooks: { "${hookKey}": { pre(envelope) { return decisions.get(envelope.data); } } },
+        init() {},
+      };
+    `);
+    expect((await startCore({ home })).rejected).toEqual([]);
+    const [{ emit }, { decisions }] = await Promise.all([loadPlugin(provider), loadPlugin(observer)]);
+    let cancelGetterCalls = 0;
+    let reasonGetterCalls = 0;
+    const throwingGetter = { get cancel() { cancelGetterCalls++; throw new Error("cancel getter ran"); } };
+    const throwingReason = {
+      cancel: true,
+      get reason() { reasonGetterCalls++; throw new Error("reason getter ran"); },
+    };
+    let proxyDescriptorCalls = 0;
+    const throwingProxy = new Proxy({}, {
+      getOwnPropertyDescriptor(_target, key) {
+        if (key === "cancel") {
+          proxyDescriptorCalls++;
+          throw new Error("decision proxy");
+        }
+        return undefined;
+      },
+    });
+    decisions.set("null", null);
+    decisions.set("number", 4);
+    decisions.set("getter", throwingGetter);
+    decisions.set("string-cancel", { cancel: "true" });
+    decisions.set("promise", Promise.resolve({ cancel: true, reason: "async cancel" }));
+    decisions.set("non-string-reason", { cancel: true, reason: 4 });
+    decisions.set("reason-getter", throwingReason);
+    decisions.set("proxy", throwingProxy);
+
+    for (const value of ["null", "number", "getter", "string-cancel"]) {
+      await expect(emit("agent@1", "ToolRun", value)).resolves.toMatchObject({ cancelled: false, cancels: [] });
+    }
+    expect(cancelGetterCalls).toBe(0);
+    expect(reasonGetterCalls).toBe(0);
+    expect(await emit("agent@1", "ToolRun", "promise")).toMatchObject({
+      cancelled: true, cancels: [{ by: "plugin:observer", reason: "async cancel" }],
+    });
+    expect(await emit("agent@1", "ToolRun", "non-string-reason")).toMatchObject({
+      cancelled: true, cancels: [{ by: "plugin:observer" }],
+    });
+    expect(await emit("agent@1", "ToolRun", "reason-getter")).toMatchObject({
+      cancelled: true, cancels: [{ by: "plugin:observer" }],
+    });
+    expect(await emit("agent@1", "ToolRun", "proxy")).toMatchObject({
+      cancelled: true, cancels: [{ by: "plugin:observer", reason: "decision proxy" }],
+    });
+    expect(proxyDescriptorCalls).toBe(1);
+  });
+});
+
+test("recursive emits and scope calls keep the hook principal, and run cannot change stamps", async () => {
+  await withTempHome(async (home) => {
+    const provider = await writePlugin(home, "provider", { provides: ["agent@1"] }, `
+      export let emit;
+      export default {
+        scopes: { "agent@1": { who(call) { return call.caller; } } },
+        init(context) { emit = context.emit; },
+      };
+    `);
+    const safety = await writePlugin(home, "safety", {
+      require: ["agent@1"],
+      provides: ["tools@1"],
+      hooks: ["agent@1:PreToolRun", "tools@1:Nested"],
+    }, `
+      export let nestedEnvelope;
+      export let nestedCaller;
+      export let nestedResult;
+      export let outerEnd;
+      export default {
+        scopes: { "tools@1": {} },
+        hooks: {
+          "agent@1:PreToolRun": { async pre() {
+            nestedResult = await emit("tools@1", "Nested", null, () => "nested run");
+            return { cancel: true, reason: "safety policy" };
+          }, end(info) { outerEnd = info; } },
+          "tools@1:Nested": { pre(envelope) {
+            nestedEnvelope = envelope;
+            return scope.call("who").then((caller) => { nestedCaller = caller; });
+          } },
+        },
+        init(context) {
+          emit = context.emit;
+          scope = context.scope("agent@1");
+        },
+      };
+      let emit;
+      let scope;
+    `);
+    expect((await startCore({ home })).rejected).toEqual([]);
+    const { emit } = await loadPlugin(provider);
+    const hook = await loadPlugin(safety);
+    const forged = { emitter: "plugin:forged" };
+    let ran = false;
+    const cancelled = await emit("agent@1", "PreToolRun", forged, () => { ran = true; });
+    expect(ran).toBe(false);
+    expect(cancelled).toMatchObject({
+      cancelled: true, cancels: [{ by: "plugin:safety", reason: "safety policy" }],
+    });
+    expect(hook.outerEnd.cancelled).toBe(true);
+    expect(hook.outerEnd.cancels).toEqual(cancelled.cancels);
+
+    const outcome = await emit("agent@1", "Allowed", forged, (envelope: EventEnvelope) => {
+      expect(Reflect.set(envelope, "emitter", "plugin:forged")).toBe(false);
+      expect(Reflect.setPrototypeOf(envelope, forged)).toBe(false);
+      return envelope.emitter;
+    });
+    expect(outcome.result).toBe("plugin:provider");
+    expect(hook.nestedEnvelope.emitter).toBe("plugin:safety");
+    expect(hook.nestedCaller).toBe("plugin:safety");
+    expect(hook.nestedResult.result).toBe("nested run");
   });
 });
 
