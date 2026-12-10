@@ -71,7 +71,7 @@ Git phase and transfer detail. Clones that finish before the delay print no
 progress line. When those terminal conditions are not met, install prints no
 extra progress output. The final success line remains the same text.
 
-The install calls a clone stalled after `STALL_WINDOW_MS` (60 seconds) without progress.
+An install reports a clone as stalled after `STALL_WINDOW_MS` (60 seconds) without progress.
 Progress resets that window when an object's completed count or received byte
 count increases in the current phase. Rate changes alone do not count. On a
 stall, the error identifies the current phase and includes the latest percent
