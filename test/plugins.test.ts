@@ -10,7 +10,7 @@ test("loads a TypeScript plugin in core's process and registers all its scopes",
   await withTempHome(async (home) => {
     const fields = {
       provides: ["first@1", "second@2"],
-      hooks: ["example event"],
+      hooks: ["first@1:ExampleEvent"],
       permissions: ["example.items.read"],
       config: { properties: { mode: { enum: ["basic", null] } } },
     } satisfies Partial<PluginManifest>;
@@ -20,6 +20,7 @@ test("loads a TypeScript plugin in core's process and registers all its scopes",
 
       export default {
         scopes: { "first@1": {}, "second@2": {} },
+        hooks: { "first@1:ExampleEvent": { end() {} } },
         async init(context: { dataDir: string }) {
           await writeFile(join(context.dataDir, "init.json"), JSON.stringify({ pid: process.pid, context }));
         },

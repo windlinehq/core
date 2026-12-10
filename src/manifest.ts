@@ -3,6 +3,8 @@ import { extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:p
 import type { PluginManifest, ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
 
+const scopeRefPattern = /^[a-z][a-z0-9-]*@[1-9][0-9]*$/;
+
 function isInside(directory: string, path: string): boolean {
   const fromDirectory = relative(directory, path);
   return fromDirectory !== "" && fromDirectory !== ".." &&
@@ -66,11 +68,19 @@ export async function readPluginManifest(home: string, folder: string) {
 
   function scopes(field: string, value: unknown): ScopeRef[] {
     return list(field, value).map((scope) => {
-      if (!/^[a-z][a-z0-9-]*@[1-9][0-9]*$/.test(scope)) {
+      if (!scopeRefPattern.test(scope)) {
         invalid(field, `Invalid scope reference ${JSON.stringify(scope)}. Expected a reference like example@1.`);
       }
       return scope as ScopeRef;
     });
+  }
+
+  const hooks = list("hooks", fields.hooks);
+  for (const key of hooks) {
+    const separator = key.indexOf(":");
+    if (separator < 0 || separator === key.length - 1 || !scopeRefPattern.test(key.slice(0, separator))) {
+      invalid("hooks", `Invalid hook key ${JSON.stringify(key)}. Expected a key like example@1:ExampleEvent.`);
+    }
   }
 
   const manifest = {
@@ -79,7 +89,7 @@ export async function readPluginManifest(home: string, folder: string) {
     provides: scopes("provides", fields.provides),
     require: scopes("require", fields.require),
     want: scopes("want", fields.want),
-    hooks: list("hooks", fields.hooks),
+    hooks,
     permissions: list("permissions", fields.permissions),
     ...(config === undefined ? {} : { config }),
   } satisfies PluginManifest;
