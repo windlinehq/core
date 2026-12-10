@@ -20,6 +20,7 @@ const jsonStringify = JSON.stringify;
 const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const objectHasOwn = Object.hasOwn;
 const reflectApply = Reflect.apply;
+const arrayReverse = Array.prototype.reverse;
 const clone = structuredClone;
 
 function errorMessage(error: unknown): string {
@@ -126,6 +127,10 @@ export async function startCore(options: { home?: string; log?: (message: string
       if (inactive !== undefined) throw new NativeError(inactive);
     }
     const emitter = events.bindEmitter(principal, manifest.provides, checkActive);
+    function deactivate(message: string) {
+      inactive = message;
+      emitter.unregister(manifest.hooks);
+    }
     try {
       const { default: definition } = await import(pathToFileURL(entryPath).href) as { default?: PluginDefinition };
       if (typeof definition !== "object" || definition === null || typeof definition.init !== "function") {
@@ -155,12 +160,11 @@ export async function startCore(options: { home?: string; log?: (message: string
         manifest,
         dataDir,
         unload,
-        deactivate(message) {
-          inactive = message;
-          emitter.unregister(manifest.hooks);
-        },
+        deactivate,
       });
     } catch (error) {
+      deactivate(`Plugin ${jsonStringify(name)} failed to start.`);
+      registry.unregister(name);
       reject(name, `Plugin failed to start. ${errorMessage(error)}`);
     }
   }
@@ -191,7 +195,8 @@ export async function startCore(options: { home?: string; log?: (message: string
     stop() {
       if (stopPromise) return stopPromise;
       stopped = true;
-      const plugins = Array.from(started.values()).reverse();
+      const plugins = Array.from(started.values());
+      reflectApply(arrayReverse, plugins, []);
       for (const plugin of plugins) remove(plugin, "Core has stopped.");
       stopPromise = unloadInOrder(plugins);
       return stopPromise;
@@ -219,10 +224,29 @@ export async function startCore(options: { home?: string; log?: (message: string
 
       takeDown(plugin, message);
       while (lost.size > 0) {
-        const dependent = folders.find((name) => started.get(name)?.manifest.require.some((ref) => lost.has(ref)));
+        let dependent: string | undefined;
+        for (let i = 0; i < folders.length; i++) {
+          const name = folders[i];
+          const candidate = started.get(name);
+          if (!candidate) continue;
+          for (let j = 0; j < candidate.manifest.require.length; j++) {
+            if (lost.has(candidate.manifest.require[j])) {
+              dependent = name;
+              break;
+            }
+          }
+          if (dependent !== undefined) break;
+        }
         if (dependent === undefined) break;
         const plugin = started.get(dependent)!;
-        const ref = plugin.manifest.require.find((ref) => lost.has(ref))!;
+        let ref: ScopeRef | undefined;
+        for (let i = 0; i < plugin.manifest.require.length; i++) {
+          if (lost.has(plugin.manifest.require[i])) {
+            ref = plugin.manifest.require[i];
+            break;
+          }
+        }
+        if (ref === undefined) break;
         takeDown(plugin, `Lost required scope "${ref}" after plugin ${jsonStringify(lost.get(ref))} crashed.`);
       }
       for (const report of reports) crashed.push(report);

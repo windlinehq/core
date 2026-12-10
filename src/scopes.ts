@@ -7,6 +7,7 @@ const objectFreeze = Object.freeze;
 const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const reflectApply = Reflect.apply;
 const reflectOwnKeys = Reflect.ownKeys;
+const arrayFilter = Array.prototype.filter;
 
 export function checkScopeCardinality(manifests: PluginManifest[]): void {
   const providerByName = new Map<string, string>();
@@ -132,8 +133,8 @@ export function createScopeRegistry() {
     },
     unregister(name: string) {
       for (const [ref, entry] of entries) {
-        entry.providers = entry.providers.filter((provider) => provider.name !== name);
-        entry.consumers = entry.consumers.filter((consumer) => consumer !== name);
+        entry.providers = reflectApply(arrayFilter, entry.providers, [(provider) => provider.name !== name]);
+        entry.consumers = reflectApply(arrayFilter, entry.consumers, [(consumer) => consumer !== name]);
         if (entry.providers.length === 0 && entry.consumers.length === 0) entries.delete(ref);
       }
     },
