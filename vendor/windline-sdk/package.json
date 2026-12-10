@@ -1,0 +1,7 @@
+{
+  "name": "@windline/sdk",
+  "version": "0.0.0-local",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}
