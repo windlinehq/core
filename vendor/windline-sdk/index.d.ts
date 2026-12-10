@@ -70,10 +70,18 @@ export interface PluginManifest {
   config?: Record<string, unknown>;
 }
 
+export type ConfigValue = string | number | boolean | null | ConfigRecord | readonly ConfigValue[];
+
+export interface ConfigRecord {
+  readonly [key: string]: ConfigValue | undefined;
+}
+
 export interface PluginContext {
   name: string;
   dataDir: string;
   missingWantedScopes: ScopeRef[];
+  readonly config: ConfigRecord;
+  log(message: string): void;
   scope(ref: ScopeRef): ScopeHandle;
   emit<Data, Result = undefined>(
     ref: ScopeRef,

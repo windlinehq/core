@@ -1,7 +1,8 @@
-import { readdir } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { PluginDefinition, ScopeRef } from "@windline/sdk";
+import type { ConfigRecord, PluginDefinition, ScopeRef } from "@windline/sdk";
+import { configSlice, copyConfigRecord } from "./config";
 import { createEventBus, readEventHooks } from "./events";
 import { ensureHome, ensurePluginDataDir, resolveHome } from "./home";
 import { readPluginManifest } from "./manifest";
@@ -16,11 +17,19 @@ type StartedPlugin = Pick<RegisteredPlugin, "manifest" | "dataDir"> & {
 type PluginReport = { name: string; reason: string };
 
 const NativeError = Error;
+const NativeTypeError = TypeError;
 const jsonStringify = JSON.stringify;
+const objectCreate = Object.create;
+const objectFreeze = Object.freeze;
 const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const objectHasOwn = Object.hasOwn;
 const reflectApply = Reflect.apply;
 const arrayReverse = Array.prototype.reverse;
+const mapForEach = Map.prototype.forEach;
+const numberToString = Number.prototype.toString;
+const stringCharCodeAt = String.prototype.charCodeAt;
+const stringPadStart = String.prototype.padStart;
+const parseToml = Bun.TOML.parse;
 const clone = structuredClone;
 
 function errorMessage(error: unknown): string {
@@ -30,6 +39,20 @@ function errorMessage(error: unknown): string {
     if (typeof message === "string") return message;
   } catch {}
   return "Unknown error.";
+}
+
+function singleLine(text: string): string {
+  let line = "";
+  for (let i = 0; i < text.length; i++) {
+    const code = reflectApply(stringCharCodeAt, text, [i]);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      const hex = reflectApply(numberToString, code, [16]);
+      line += `\\u${reflectApply(stringPadStart, hex, [4, "0"])}`;
+    } else {
+      line += text[i];
+    }
+  }
+  return line;
 }
 
 function readUnload(definition: PluginDefinition): StartedPlugin["unload"] {
@@ -46,6 +69,13 @@ function readUnload(definition: PluginDefinition): StartedPlugin["unload"] {
 export async function startCore(options: { home?: string; log?: (message: string) => void } = {}) {
   const home = resolveHome(options);
   await ensureHome(home);
+  const configBytes = await readFile(join(home, "config.toml"));
+  let config: object;
+  try {
+    config = parseToml(configBytes);
+  } catch (error) {
+    throw new NativeError(`Invalid config.toml. ${errorMessage(error)}`);
+  }
 
   const log = options.log ?? console.error;
   const started = new Map<string, StartedPlugin>();
@@ -121,6 +151,7 @@ export async function startCore(options: { home?: string; log?: (message: string
     const [{ manifest, entryPath, dataDir }] = pending.splice(next, 1);
     const { name } = manifest;
     const principal = `plugin:${name}`;
+    const logPrefix = `plugin ${singleLine(name)}: `;
     let inactive: string | undefined;
     function checkActive() {
       checkRunning();
@@ -141,10 +172,18 @@ export async function startCore(options: { home?: string; log?: (message: string
       const unload = readUnload(definition);
       const dependencies = new Set([...manifest.require, ...manifest.want]);
       const missingWantedScopes = manifest.want.filter((scope) => !registry.hasProvider(scope));
+      const slice = configSlice(config, name);
+      // Validate the slice here once the schema language is chosen.
       await definition.init({
         name,
         dataDir,
         missingWantedScopes,
+        config: slice,
+        log(message: string) {
+          checkActive();
+          if (typeof message !== "string") throw new NativeTypeError("Log message must be a string.");
+          log(`${logPrefix}${singleLine(message)}`);
+        },
         emit: emitter.emit,
         scope(ref: ScopeRef) {
           checkActive();
@@ -185,6 +224,14 @@ export async function startCore(options: { home?: string; log?: (message: string
     home,
     get plugins() {
       return Array.from(started.values(), ({ manifest, dataDir }) => ({ manifest: clone(manifest), dataDir }));
+    },
+    schemas() {
+      const schemas = objectCreate(null) as Record<string, ConfigRecord | undefined>;
+      reflectApply(mapForEach, started, [({ manifest }: StartedPlugin) => {
+        const schema = objectGetOwnPropertyDescriptor(manifest, "config")?.value;
+        if (schema !== undefined) schemas[manifest.name] = copyConfigRecord(schema);
+      }]);
+      return objectFreeze(schemas);
     },
     rejected,
     get crashed() { return clone(crashed); },

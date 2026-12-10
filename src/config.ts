@@ -1,0 +1,59 @@
+import type { ConfigRecord } from "@windline/sdk";
+
+const arrayIsArray = Array.isArray;
+const objectCreate = Object.create;
+const objectDefineProperty = Object.defineProperty;
+const objectFreeze = Object.freeze;
+const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const objectGetPrototypeOf = Object.getPrototypeOf;
+const objectKeys = Object.keys;
+const objectPrototype = Object.prototype;
+const reflectApply = Reflect.apply;
+const NativeTypeError = TypeError;
+
+type TemporalConstructor = { prototype: { toString(): string } };
+const temporal = (globalThis as typeof globalThis & {
+  Temporal?: Record<"Instant" | "PlainDateTime" | "PlainDate" | "PlainTime", TemporalConstructor>;
+}).Temporal;
+const timeFormats = temporal
+  ? [temporal.Instant, temporal.PlainDateTime, temporal.PlainDate, temporal.PlainTime]
+    .map(({ prototype }) => ({ prototype, format: prototype.toString }))
+  : [];
+
+function copyValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+
+  const array = arrayIsArray(value);
+  if (!array) {
+    const prototype = objectGetPrototypeOf(value);
+    if (prototype !== objectPrototype) {
+      for (let i = 0; i < timeFormats.length; i++) {
+        const time = timeFormats[i];
+        if (time.prototype === prototype) return reflectApply(time.format, value, []);
+      }
+      throw new NativeTypeError("Unsupported config value.");
+    }
+  }
+
+  const copy: object = array ? [] : objectCreate(null);
+  const keys = objectKeys(value);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const field: unknown = objectGetOwnPropertyDescriptor(value, key)!.value;
+    const property = { __proto__: null, value: copyValue(field), enumerable: true };
+    objectDefineProperty(copy, key, property);
+  }
+  return objectFreeze(copy);
+}
+
+export function copyConfigRecord(value: object): ConfigRecord {
+  return copyValue(value) as ConfigRecord;
+}
+
+export function configSlice(config: object, name: string): ConfigRecord {
+  const value: unknown = objectGetOwnPropertyDescriptor(config, name)?.value;
+  if (value !== null && typeof value === "object" && objectGetPrototypeOf(value) === objectPrototype) {
+    return copyConfigRecord(value);
+  }
+  return objectFreeze(objectCreate(null));
+}
