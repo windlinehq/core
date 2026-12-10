@@ -1,11 +1,15 @@
 import { lstat, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { findConfigSlice, readConfig } from "./config";
 import { editConfig } from "./config-edit";
 import { errorMessage, terminalLine } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { installPlugin, parsePluginSource } from "./plugin-install";
+import { formatGitProgress } from "./git-progress";
+import { withProgress } from "./spinner";
+import { createUi } from "./ui";
+import type { Ui } from "./ui";
 
 const usage = `Usage
   windline home
@@ -20,15 +24,36 @@ const usage = `Usage
   windline --help`;
 const schemaNotice = "Config schema validation is unavailable.";
 
+function styledUsage(ui: Ui): string {
+  if (!ui.color) return usage;
+  return usage.split("\n").map((line) => {
+    if (line === "Usage") return ui.pc.bold(line);
+    return line.replace(/\[[^\]]+\]|<[^>]+>|[^\s]+|\s+/g, (part) => {
+      if (/^\s+$/.test(part)) return part;
+      return part.startsWith("[") || part.startsWith("<") ? ui.pc.dim(part) : ui.pc.bold(part);
+    });
+  }).join("\n");
+}
+
+function pluginListLine(ui: Ui, folder: string, status: string): string {
+  const safeFolder = terminalLine(JSON.stringify(folder));
+  const safeStatus = terminalLine(status);
+  if (!ui.color) return `${safeFolder} ${safeStatus}`;
+  if (safeStatus === "ok") return `${ui.pc.bold(safeFolder)} ${ui.pc.green("ok")}`;
+  const rejected = "rejected.";
+  return `${ui.pc.bold(safeFolder)} ${ui.pc.red(rejected)}${safeStatus.slice(rejected.length)}`;
+}
+
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
-  options?: { home?: string; stallMs?: number },
+  options?: { home?: string; stallMs?: number; spinnerDelayMs?: number; ui?: Ui },
 ): Promise<number> {
+  const ui = options?.ui ?? createUi();
   const [command, second, third, key, value] = args;
   const count = args.length;
   if (command === "--help" && count === 1) {
-    io.out(usage);
+    io.out(styledUsage(ui));
     return 0;
   }
 
@@ -43,7 +68,8 @@ export async function runCli(
     (command === "plugin" && second === "list" && count === 2) ||
     (command === "schema" && (count === 1 || count === 2));
   if (!valid) {
-    io.err(usage);
+    const message = styledUsage(ui);
+    io.err(ui.color ? ui.pc.red(message) : message);
     return 2;
   }
 
@@ -76,7 +102,7 @@ export async function runCli(
       if (!(await lstat(path)).isFile()) throw new Error("Expected config.toml to be a regular file.");
       if (validate) {
         await readConfig(home);
-        io.out(`ok. ${schemaNotice}`);
+        io.out(ui.color ? `${ui.pc.green("ok.")} ${schemaNotice}` : `ok. ${schemaNotice}`);
       } else if (third === undefined) {
         io.out(await readFile(path, "utf8"));
       } else {
@@ -89,9 +115,13 @@ export async function runCli(
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
     if (repo !== undefined) {
-      const cloneOptions = options?.stallMs === undefined ? undefined : { stallMs: options.stallMs };
-      const name = await installPlugin(home, repo, cloneOptions);
-      io.out(terminalLine(`Installed plugin ${JSON.stringify(name)}.`));
+      const repoName = basename(repo).replace(/\.git$/, "");
+      const name = await withProgress(ui, `Installing ${repoName}`, (update) => installPlugin(home, repo, {
+        ...(options?.stallMs === undefined ? {} : { stallMs: options.stallMs }),
+        onProgress: (event) => update(formatGitProgress(event)),
+      }), options?.spinnerDelayMs);
+      const line = terminalLine(`Installed plugin ${JSON.stringify(name)}.`);
+      io.out(ui.color ? ui.pc.green(line) : line);
       return 0;
     }
     const folders = await listPluginFolders(home);
@@ -103,7 +133,7 @@ export async function runCli(
         } catch (error) {
           status = `rejected. ${errorMessage(error)}`;
         }
-        io.out(terminalLine(`${JSON.stringify(folder)} ${status}`));
+        io.out(pluginListLine(ui, folder, status));
       }
     } else if (second !== undefined) {
       if (!folders.includes(second)) throw new Error(`Unknown plugin ${JSON.stringify(second)}.`);
@@ -123,8 +153,9 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = errorMessage(error);
-    io.err(install || edit ? terminalLine(message) : message);
-    if (validate) io.err(schemaNotice);
+    const displayMessage = install || edit ? terminalLine(message) : message;
+    io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
+    if (validate) io.err(ui.color ? ui.pc.red(schemaNotice) : schemaNotice);
     return 1;
   }
 }
