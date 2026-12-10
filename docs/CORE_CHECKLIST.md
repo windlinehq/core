@@ -91,7 +91,7 @@ The `iam` plugin itself (not core) owns these. They're listed so the boundary is
 
 - [ ] **Build the `windline` CLI, near-embedded in core.** *Acceptance:* the CLI edits files in the home (and uses git) and talks to core; it has no separate state.
 - [ ] **`windline plugin install <github url>`** installs a plugin from a GitHub URL into `~/.windline/plugins/`. *Acceptance:* after install, the plugin's manifest is checked and it's loaded on the next start (or refresh). **(Open #3)**
-- [ ] **Plugins are not on npm.** *Acceptance:* there is no npm-based plugin install path; only `@windline/sdk` is on npm.
+- [x] **Plugins are not on npm.** *Acceptance:* there is no npm-based plugin install path; only `@windline/sdk` is on npm.
 - [ ] **CLI commands for config** (read/edit slices, validate). *Acceptance:* an agent can configure Windline by editing `config.toml` or through the CLI.
 - [ ] **CLI commands for the approval queue** call the `iam` scope. *Acceptance:* the owner can list and approve or deny pending requests from the CLI. (Lives in the CLI; logic in `iam`.)
 - [ ] **`install.sh` targets `~/.windline`.** *Acceptance:* a fresh install puts core and the CLI in the home and nothing in `/opt`. **(Open #3)**
