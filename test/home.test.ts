@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureHome, pluginDataDir, resolveHome } from "@windline/core";
+import { ensureHome, ensurePluginDataDir, pluginDataDir, resolveHome } from "@windline/core";
 
 async function withTempDir(run: (directory: string) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "windline-test-"));
@@ -66,8 +66,7 @@ test("copying the home backs up its layout, config, and plugin data", async () =
   await withTempDir(async (directory) => {
     const home = join(directory, "home");
     await ensureHome(home);
-    const data = pluginDataDir(home, "example-plugin");
-    await mkdir(data);
+    const data = await ensurePluginDataDir(home, "example-plugin");
     await writeFile(join(data, "state.txt"), "example state\n");
     await writeFile(join(home, "config.toml"), "[example-plugin]\n");
 
@@ -89,6 +88,30 @@ test("returns a plugin data path without creating the directory", async () => {
     await ensureHome(home);
     expect(pluginDataDir(home, "example-plugin")).toBe(join(home, "data", "example-plugin"));
     expect(await readdir(join(home, "data"))).toEqual([]);
+  });
+});
+
+test("creates a plugin data directory and preserves its contents on repeat calls", async () => {
+  await withTempDir(async (home) => {
+    const data = await ensurePluginDataDir(home, "example-plugin");
+    expect(data).toBe(join(home, "data", "example-plugin"));
+    expect(await readdir(data)).toEqual([]);
+
+    const state = join(data, "state.txt");
+    await writeFile(state, "example state\n");
+    expect(await ensurePluginDataDir(home, "example-plugin")).toBe(data);
+    expect(await readdir(data)).toEqual(["state.txt"]);
+    expect(await readFile(state, "utf8")).toBe("example state\n");
+  });
+});
+
+test.each([
+  "", ".", "..", "../example", "example/child", "example\\child", "/example", "C:example", ".. ", "example\0",
+])("rejects invalid plugin name %j", async (name) => {
+  await withTempDir(async (home) => {
+    expect(() => pluginDataDir(home, name)).toThrow("Invalid plugin name");
+    await expect(ensurePluginDataDir(home, name)).rejects.toThrow("Invalid plugin name");
+    expect(await readdir(home)).toEqual([]);
   });
 });
 

@@ -26,3 +26,9 @@ export function pluginDataDir(home: string, pluginName: string): string {
 
   return join(home, "data", pluginName);
 }
+
+export async function ensurePluginDataDir(home: string, pluginName: string): Promise<string> {
+  const directory = pluginDataDir(home, pluginName);
+  await mkdir(directory, { recursive: true });
+  return directory;
+}
