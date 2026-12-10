@@ -1,13 +1,20 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { PluginManifest } from "@windline/sdk";
 import { startCore } from "@windline/core";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("loads a TypeScript plugin in core's process and registers all its scopes", async () => {
   await withTempHome(async (home) => {
-    await writePlugin(home, "example", { provides: ["first@1", "second@2"] }, `
+    const fields = {
+      provides: ["first@1", "second@2"],
+      hooks: ["example event"],
+      permissions: ["example.items.read"],
+      config: { properties: { mode: { enum: ["basic", null] } } },
+    } satisfies Partial<PluginManifest>;
+    await writePlugin(home, "example", fields, `
       import { writeFile } from "node:fs/promises";
       import { join } from "node:path";
 
@@ -22,6 +29,13 @@ test("loads a TypeScript plugin in core's process and registers all its scopes",
     const dataDir = join(home, "data", "example");
     expect(core.home).toBe(home);
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["example"]);
+    expect(core.plugins[0].manifest).toEqual({
+      name: "example",
+      entry: "main.ts",
+      ...fields,
+      require: [],
+      want: [],
+    });
     expect(core.plugins[0].dataDir).toBe(dataDir);
     expect(core.rejected).toEqual([]);
     expect(core.providers("first@1")).toEqual(["example"]);
@@ -62,6 +76,37 @@ test("logs a missing entry before importing a valid plugin", async () => {
     expect(logs).toEqual([`Plugin "missing" rejected. ${core.rejected[0].reason}`]);
     expect(existsSync(marker)).toBe(true);
     expect(existsSync(join(home, "data", "missing"))).toBe(false);
+  });
+});
+
+test("logs an invalid scope manifest and keeps starting valid plugins", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "invalid", { provides: ["Invalid@1"] }, 'throw new Error("Must not import.");');
+    await writePlugin(home, "active");
+
+    const logs: string[] = [];
+    const core = await startCore({ home, log: (message) => logs.push(message) });
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["active"]);
+    expect(core.rejected).toEqual([{
+      name: "invalid",
+      reason: 'Plugin folder "invalid", field "provides". Invalid scope reference "Invalid@1". Expected a reference like example@1.',
+    }]);
+    expect(logs).toEqual([`Plugin "invalid" rejected. ${core.rejected[0].reason}`]);
+    expect(existsSync(join(home, "data", "invalid"))).toBe(false);
+  });
+});
+
+test("preserves existing plugin data when starting core", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "example");
+    const dataDir = join(home, "data", "example");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "state.json"), "plugin data");
+
+    const core = await startCore({ home });
+    expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["example"]);
+    expect(await readdir(dataDir)).toEqual(["state.json"]);
+    expect(await readFile(join(dataDir, "state.json"), "utf8")).toBe("plugin data");
   });
 });
 
