@@ -129,6 +129,33 @@ test("an invalid unload declaration is rejected before init", async () => {
   });
 });
 
+test("failed init revokes saved handles and does not register partial state", async () => {
+  await withTempHome(async (home) => {
+    const provider = await writePlugin(home, "provider", { provides: ["agent@1"] }, `
+      export const callers = [];
+      export default { init() {}, scopes: { "agent@1": { who(call) { callers.push(call.caller); return call.caller; } } } };
+    `);
+    const failed = await writePlugin(home, "failed", { provides: ["context@1"], want: ["agent@1"] }, `
+      export let context;
+      export let handle;
+      export default {
+        scopes: { "context@1": {} },
+        init(value) { context = value; handle = value.scope("agent@1"); throw new Error("Init failed."); },
+      };
+    `);
+
+    const core = await startCore({ home, log() {} });
+    const plugin = await loadPlugin(failed);
+    expect(core.rejected).toEqual([{ name: "failed", reason: "Plugin failed to start. Init failed." }]);
+    await expect(plugin.handle.call("who")).rejects.toThrow('Plugin "failed" failed to start.');
+    await expect(plugin.context.emit("context@1", "Check", null)).rejects.toThrow('Plugin "failed" failed to start.');
+    expect(core.providers("context@1")).toEqual([]);
+    expect(core.consumers("agent@1")).toEqual([]);
+    expect((await loadPlugin(provider)).callers).toEqual([]);
+    await core.stop();
+  });
+});
+
 test("crash removes a provider, revokes its handles, and keeps a wanted consumer running", async () => {
   await withTempHome(async (home) => {
     const provider = await writePlugin(home, "provider", { provides: ["agent@1"], want: ["context@1"] }, `
@@ -285,6 +312,133 @@ test("an emit in progress uses its original hooks when a hook plugin crashes", a
       result: undefined,
       errors: [{ by: "plugin:observer", message: "End failed." }],
     });
+    await core.stop();
+  });
+});
+
+test("a scope call in progress finishes while later calls from a crashed caller fail", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "provider", { provides: ["agent@1"] }, `
+      export default {
+        init() {},
+        scopes: { "agent@1": { async read(call, gate) { gate.entered(); await gate.release; return call.caller; } } },
+      };
+    `);
+    const consumer = await writePlugin(home, "consumer", { require: ["agent@1"] }, `
+      export let handle;
+      export default { init(context) { handle = context.scope("agent@1"); } };
+    `);
+    const core = await startCore({ home, log() {} });
+    const { handle } = await loadPlugin(consumer);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const call = handle.call("read", { entered: entered.resolve, release: release.promise });
+    try {
+      await entered.promise;
+      await core.crash("consumer", "Example crash.");
+      await expect(handle.call("read", { entered() {}, release: Promise.resolve() })).rejects.toThrow('Plugin "consumer" has crashed.');
+    } finally {
+      release.resolve();
+    }
+    await expect(call).resolves.toBe("plugin:consumer");
+    expect(core.consumers("agent@1")).toEqual([]);
+    await core.stop();
+  });
+});
+
+test("concurrent provider crashes unload a shared dependent once", async () => {
+  await withTempHome(async (home) => {
+    const unloaded: string[] = [];
+    for (const [name, ref] of [["agent-provider", "agent@1"], ["context-provider", "context@1"]] as const) {
+      const directory = await writePlugin(home, name, { provides: [ref] }, `
+        let onUnload;
+        export function setUnload(fn) { onUnload = fn; }
+        export default { init() {}, scopes: { "${ref}": {} }, unload() { onUnload(); } };
+      `);
+      (await loadPlugin(directory)).setUnload(() => unloaded.push(name));
+    }
+    const dependent = await writePlugin(home, "dependent", { require: ["agent@1", "context@1"] }, `
+      let onUnload;
+      export function setUnload(fn) { onUnload = fn; }
+      export default { init() {}, unload() { onUnload(); } };
+    `);
+    (await loadPlugin(dependent)).setUnload(() => unloaded.push("dependent"));
+
+    const core = await startCore({ home, log() {} });
+    await Promise.all([
+      core.crash("agent-provider", "Agent failed."),
+      core.crash("context-provider", "Context failed."),
+    ]);
+    expect(unloaded.sort()).toEqual(["agent-provider", "context-provider", "dependent"].sort());
+    expect(core.crashed.map(({ name }) => name).sort()).toEqual(["agent-provider", "context-provider", "dependent"].sort());
+    expect(core.plugins).toEqual([]);
+    expect(core.listScopes()).toEqual([]);
+    await core.stop();
+    expect(unloaded).toHaveLength(3);
+  });
+});
+
+test.each(["crash", "stop"] as const)("plugin changes to array prototype methods cannot prevent cleanup during %s", async (action) => {
+  await withTempHome(async (home) => {
+    const directory = await writePlugin(home, "provider", { provides: ["agent@1"] }, `
+      export function poison() {
+        Array.prototype.filter = () => { throw new Error("patched filter"); };
+        Array.prototype.find = () => { throw new Error("patched find"); };
+        Array.prototype.some = () => { throw new Error("patched some"); };
+        Array.prototype.reverse = () => { throw new Error("patched reverse"); };
+      }
+      export default {
+        init() {},
+        scopes: { "agent@1": {} },
+      };
+    `);
+    const core = await startCore({ home, log() {} });
+    const original = {
+      filter: Array.prototype.filter,
+      find: Array.prototype.find,
+      some: Array.prototype.some,
+      reverse: Array.prototype.reverse,
+    };
+    try {
+      (await loadPlugin(directory)).poison();
+    } finally {
+      Array.prototype.filter = original.filter;
+      Array.prototype.find = original.find;
+      Array.prototype.some = original.some;
+      Array.prototype.reverse = original.reverse;
+    }
+    if (action === "crash") await core.crash("provider", "Example crash.");
+    else await core.stop();
+    expect(core.plugins).toEqual([]);
+    expect(core.listScopes()).toEqual([]);
+    await core.stop();
+  });
+});
+
+test("a provider crash does not wait for its in-flight scope call", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "provider", { provides: ["agent@1"] }, `
+      export default {
+        init() {},
+        scopes: { "agent@1": { async read(call, gate) { gate.entered(); await gate.release; return call.caller; } } },
+      };
+    `);
+    const consumer = await writePlugin(home, "consumer", { want: ["agent@1"] }, `
+      export let handle;
+      export default { init(context) { handle = context.scope("agent@1"); } };
+    `);
+    const core = await startCore({ home, log() {} });
+    const { handle } = await loadPlugin(consumer);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const call = handle.call("read", { entered: entered.resolve, release: release.promise });
+    await entered.promise;
+
+    await core.crash("provider", "Example crash.");
+    expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["consumer"]);
+    await expect(handle.call("read", { entered() {}, release: Promise.resolve() })).rejects.toThrow('No started provider for scope "agent@1".');
+    release.resolve();
+    await expect(call).resolves.toBe("plugin:consumer");
     await core.stop();
   });
 });

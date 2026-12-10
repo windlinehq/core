@@ -145,7 +145,7 @@ test("only a started provider can emit for its declared ref", async () => {
       );
     }
     const { emit } = await loadPlugin(failed);
-    await expect(emit("failed@1", "ToolRun", null)).rejects.toThrow('cannot emit for scope "failed@1" before it starts');
+    await expect(emit("failed@1", "ToolRun", null)).rejects.toThrow('Plugin "failed" failed to start.');
     core.plugins.find(({ manifest }) => manifest.name === "provider")?.manifest.provides.push("agent@2");
     await expect(startedProvider.emit("agent@2", "ToolRun", null)).rejects.toThrow('cannot emit for scope "agent@2"');
     for (const event of ["", 1]) {
