@@ -17,6 +17,11 @@ const usage = `Usage
   windline --help`;
 const schemaNotice = "Config schema validation is unavailable.";
 
+function terminalLine(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
+    `\\u{${character.codePointAt(0)!.toString(16)}}`);
+}
+
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
@@ -80,7 +85,7 @@ export async function runCli(
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
     if (repo !== undefined) {
       const name = await installPlugin(home, repo);
-      io.out(`Installed plugin ${JSON.stringify(name)}.`);
+      io.out(terminalLine(`Installed plugin ${JSON.stringify(name)}.`));
       return 0;
     }
     const folders = await listPluginFolders(home);
@@ -92,7 +97,7 @@ export async function runCli(
         } catch (error) {
           status = `rejected. ${errorMessage(error)}`;
         }
-        io.out(`${JSON.stringify(folder)} ${status}`);
+        io.out(terminalLine(`${JSON.stringify(folder)} ${status}`));
       }
     } else if (second !== undefined) {
       if (!folders.includes(second)) throw new Error(`Unknown plugin ${JSON.stringify(second)}.`);
@@ -111,7 +116,8 @@ export async function runCli(
     }
     return 0;
   } catch (error) {
-    io.err(errorMessage(error));
+    const message = errorMessage(error);
+    io.err(install ? terminalLine(message) : message);
     if (validate) io.err(schemaNotice);
     return 1;
   }
