@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureHome, ensurePluginDataDir, pluginDataDir, resolveHome } from "@windline/core";
@@ -59,6 +59,13 @@ test("creates the base directories and an empty config, then preserves the confi
 
     await rm(home, { recursive: true });
     expect(await readdir(directory)).toEqual([]);
+  });
+});
+
+test("rejects a directory at the config path", async () => {
+  await withTempDir(async (home) => {
+    await mkdir(join(home, "config.toml"));
+    await expect(ensureHome(home)).rejects.toThrow();
   });
 });
 

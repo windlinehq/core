@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -15,6 +15,7 @@ export async function ensureHome(home: string): Promise<void> {
     await writeFile(join(home, "config.toml"), "", { flag: "wx" });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (!(await stat(join(home, "config.toml"))).isFile()) throw error;
   }
 }
 
