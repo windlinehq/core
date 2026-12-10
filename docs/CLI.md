@@ -5,8 +5,9 @@ The `windline` bin in `package.json` runs with Bun. From this checkout, run
 or defaults to `~/.windline`. Tests can call `runCli` with an explicit home.
 
 The CLI requires an existing home and rejects links at `config.toml` and
-`plugins/` when it uses those paths. The `home`, `config`, `plugin list`, and
-`schema` commands are read-only. Core starts plugins.
+`plugins/` when it uses those paths. The `home`, `config path`, `config show`,
+`config validate`, `plugin list`, and `schema` commands are read-only. Core
+starts plugins.
 
 | Command | Output |
 | --- | --- |
@@ -15,10 +16,32 @@ The CLI requires an existing home and rejects links at `config.toml` and
 | `windline config show` | UTF-8 text of `config.toml`, with comments and line endings as written. |
 | `windline config show <plugin>` | The named TOML table as indented JSON. An absent table is an error. The plugin need not be installed. |
 | `windline config validate` | Core's TOML parse result, with the same 1 MiB limit. The output reports that schema validation is unavailable. |
+| `windline config set <plugin> <key> <value>` (provisional) | Sets one key in the plugin's config table. Creates the file or table if needed. |
+| `windline config unset <plugin> <key>` (provisional) | Removes one key's line and leaves its table. An absent key is an error. |
 | `windline plugin list` | One line per plugin folder in name order, with its quoted name and manifest status or rejection reason. |
 | `windline plugin install <source>` (provisional) | The installed plugin's manifest name. |
 | `windline schema` | A JSON object keyed by plugin name, with schemas from valid manifests that declare one. |
 | `windline schema <plugin>` | One schema as JSON. A missing or rejected plugin or an absent declaration is an error. |
+
+`config set` and `config unset` take bare TOML keys (ASCII letters, digits,
+underscores, and hyphens). A plugin's top-level table header can use bare or
+quoted syntax. Pass the value as a single argument in TOML syntax, for example
+`true`, `'[1, 2]'`, or `'"text"'` in a shell. Successful edits print nothing.
+
+Replacing a value keeps the line's spacing around `=` and its trailing comment.
+Unsetting removes the line, including any comment on it. New keys go immediately
+before the next table header, after any blank lines or comments there. If there
+is no next header, the key goes at the end of the file. New tables go at the
+end of the file too. Inserted lines use the file's first line ending, or LF if
+the file has none.
+
+The commands refuse an edit if the target uses a quoted or dotted key, spans
+multiple lines, or is defined through a dotted table, an array table, or an
+inline table. They also refuse input values with line breaks or trailing
+comments, unparseable TOML (including duplicate definitions), symlinked files,
+and edits that exceed 1 MiB or change another setting. Existing config files
+over 1 MiB are rejected. Edits replace the file atomically and keep its mode.
+Core reads config once at startup, so changes take effect on the next core start.
 
 `plugin install` accepts `https://github.com/<owner>/<repo>` with or without
 `.git`, and `git@github.com:<owner>/<repo>.git`. Tests can use absolute local
