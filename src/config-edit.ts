@@ -81,7 +81,7 @@ function writeEdit(path: string, bytes: Buffer, previous: BigIntStats | undefine
   }
 }
 
-function editText(text: string, plugin: string, key: string, exists: boolean, value?: string): string {
+function editText(text: string, plugin: string, key: string, table: Table | undefined, value?: string): string {
   const first = text.startsWith("\uFEFF") ? 1 : 0;
   const newline = text.match(/\r?\n/)?.[0] ?? "\n";
   let inTable = false;
@@ -107,7 +107,10 @@ function editText(text: string, plugin: string, key: string, exists: boolean, va
       return text.slice(0, start + assignment[0].length) + value + text.slice(valueEnd);
     }
   }
-  if (exists) {
+  if (table !== undefined && !inTable) {
+    throw new Error("Expected a direct plugin table header. Check for a dotted table, dotted key, or inline table.");
+  }
+  if (table !== undefined && Object.hasOwn(table, key)) {
     throw new Error("Expected a direct bare key assignment in the plugin table. Check for a quoted key, dotted key or table, or inline table.");
   }
   if (value === undefined) throw new Error("Config key is absent.");
@@ -143,9 +146,8 @@ export function editConfig(path: string, plugin: string, key: string, value?: st
     throw new Error("Config plugin must be a top-level table.");
   }
   const table = slice as Table | undefined;
-  const exists = table !== undefined && Object.hasOwn(table, key);
   const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  const edited = Buffer.from(editText(original, plugin, key, exists, value));
+  const edited = Buffer.from(editText(original, plugin, key, table, value));
   const after = parseConfig(edited) as Table;
   const result = Object.getOwnPropertyDescriptor(after, plugin)?.value as Table | undefined;
   if (result == null || (value === undefined ? Object.hasOwn(result, key) :

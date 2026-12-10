@@ -96,13 +96,13 @@ test("appends a table using the first line ending", async () => {
   });
 });
 
-test("sets a direct key beside an existing dotted table", async () => {
+test("sets a direct key in an explicit table after a dotted table", async () => {
   await withTempHome(async (home) => {
     const path = join(home, "config.toml");
-    const original = "[ready.nested]\nvalue = 1\n";
+    const original = "[ready.nested]\nvalue = 1\n[ready]\n";
     await writeFile(path, original);
     expect((await invokeCli(["config", "set", "ready", "__proto__", "2"], { home })).code).toBe(0);
-    expect(await readFile(path, "utf8")).toBe(original + "[ready]\n__proto__ = 2\n");
+    expect(await readFile(path, "utf8")).toBe(original + "__proto__ = 2\n");
   });
 });
 
@@ -168,7 +168,12 @@ test.each([
   ["multiline array", "[ready]\nvalue = [\n  1, # First item.\n  2,\n]\n", /multiline/],
   ["dotted key", "[ready]\nvalue.part = 1\n", /dotted/],
   ["dotted table", "[ready.value]\npart = 1\n", /dotted/],
+  ["dotted table with an absent key", "[ready.nested]\npart = 1\n", /direct plugin table header/],
+  ["dotted array table", "[[ready.nested]]\npart = 1\n", /direct plugin table header/],
+  ["top-level dotted key", "ready.nested = 1\n[other]\nvalue = 1\n", /direct plugin table header/],
+  ["top-level scalar", "ready = 1\n[other]\nvalue = 1\n", /top-level table/],
   ["inline table", "ready = { value = 1 }\n", /inline table/],
+  ["inline table with an absent key", "ready = { nested = 1 }\n", /direct plugin table header/],
   ["array table", "[[ready]]\nvalue = 1\n", /top-level table/],
   ["duplicate key", "[ready]\nvalue = 1\nvalue = 2\n", /Cannot redefine key/],
   ["invalid file", "[ready\n", /Invalid config.toml/],
