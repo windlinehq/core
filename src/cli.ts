@@ -2,7 +2,7 @@ import { lstat, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { findConfigSlice, readConfig } from "./config";
 import { editConfig } from "./config-edit";
-import { errorMessage } from "./errors";
+import { errorMessage, terminalLine } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { installPlugin, parsePluginSource } from "./plugin-install";
@@ -20,15 +20,10 @@ const usage = `Usage
   windline --help`;
 const schemaNotice = "Config schema validation is unavailable.";
 
-function terminalLine(text: string): string {
-  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
-    `\\u{${character.codePointAt(0)!.toString(16)}}`);
-}
-
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
-  options?: { home?: string },
+  options?: { home?: string; stallMs?: number },
 ): Promise<number> {
   const [command, second, third, key, value] = args;
   const count = args.length;
@@ -94,7 +89,7 @@ export async function runCli(
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
     if (repo !== undefined) {
-      const name = await installPlugin(home, repo);
+      const name = await installPlugin(home, repo, options);
       io.out(terminalLine(`Installed plugin ${JSON.stringify(name)}.`));
       return 0;
     }
