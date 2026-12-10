@@ -26,11 +26,12 @@ top-level fields are errors.
 
 ## Startup
 
-Core checks all manifests and entry files, then creates `data/<name>/` for
-each valid plugin. It imports each eligible entry in its own process. The entry
-module exports an object with an `init(context)` method as its default export.
-Core awaits `init`. The context contains `name`, `dataDir`, and
-`missingWantedScopes`. Plugin authors can import the types from `@windline/sdk`.
+Core checks all manifests and entry files, then checks scope cardinality before
+creating `data/<name>/` for each valid plugin. Core imports each eligible entry in
+the core process. The entry module exports an object with an `init(context)`
+method as its default export. Core awaits `init`. The context contains `name`,
+`dataDir`, `missingWantedScopes`, and `scope(ref)`. Plugin authors can import
+the types from `@windline/sdk`.
 
 A plugin is eligible once every required scope has a started provider for its
 exact name and version. Core starts eligible plugins in plugin name order. Each
@@ -40,10 +41,61 @@ no started provider when `init` runs.
 
 When no further plugin can start, core rejects each remaining plugin and lists
 its missing required scopes. This includes cycles that have no started provider
-for a required scope. Core also reports manifest, data directory, import, and
-`init` errors and continues starting eligible plugins.
+for a required scope. Core also reports errors in manifests, data directory
+creation, imports, scope implementations, and `init`, then continues starting
+eligible plugins.
 
 `startCore({ home, log })` returns the resolved `home`, started `plugins` with
 their manifests and data paths, and `rejected` plugins with their names and
-reasons. `providers(scopeRef)` lists provider names in startup order. `log`
-defaults to `console.error`.
+reasons. `log` defaults to `console.error`.
+
+## Scopes (provisional)
+
+The SDK exports a read-only `scopes` catalog. Each entry has `name`, `version`,
+and `cardinality`. The catalog lists `agent@1` and `context@1`, both
+single-provider. An unlisted scope name also allows one provider. Plugins
+declare the refs they provide in the manifest. Only the SDK sets cardinality.
+
+Cardinality applies to the scope name across versions. One plugin can provide
+`agent@1` and `agent@2`. If two valid manifests provide any versions of a
+single-provider scope, `startCore` throws an error that identifies the scope
+and both plugins before any plugin is imported or initialized. Provider priority
+and ordering are open.
+
+### Registry
+
+`providers(ref)` and `consumers(ref)` list plugin names in startup order. A
+consumer is a started plugin that lists the exact ref in `require` or `want`.
+A plugin that lists a ref in both counts once. `listScopes()` returns an array
+of `{ ref, providers, consumers }` entries in the order the refs were first
+registered. It includes wanted refs that have no provider. The two lookups
+return empty arrays for unknown refs.
+
+### Implementing a scope
+
+A plugin that provides scopes exports a `scopes` object on its
+`PluginDefinition`. Each own key is an exact ref from `manifest.provides`,
+and its value is an implementation object with its own function properties.
+An implementation can be empty. Plugins with no provided scopes can omit the
+field. Core checks the refs and implementation objects after import and before
+`init`. A mismatch rejects the plugin. Plugins that require one of its scopes
+cannot start without another started provider for that ref.
+
+A provider that supports two versions lists both refs in `provides` and
+supplies an implementation for each. The older implementation can call the
+newer one directly inside the plugin. Core dispatches the call to the exact
+version the consumer requested.
+
+### Calling a scope
+
+`context.scope(ref)` returns a handle for an exact ref in the plugin's
+`require` or `want` list once a provider has started. The lookup uses the
+providers available at the time of the call, so a wanted scope can become
+available after the consumer's `init`. The lookup throws if the ref is
+undeclared or has no started provider. A handle requires one started provider
+for its ref.
+
+`await handle.call(method, ...args)` dispatches through core. Core calls the
+named own function with the implementation object as `this` and passes the
+arguments through. The call returns a promise for the method's result. It
+rejects if the method is missing or the provider throws or rejects.
