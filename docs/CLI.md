@@ -62,3 +62,24 @@ Core loads the plugin on its next start.
 `--help` prints usage and exits with code 0. Usage errors go to stderr with
 code 2. Other errors go to stderr with code 1. A completed `plugin list` exits
 with code 0 even if some manifests were rejected.
+
+## Progress and terminal styling
+
+`plugin install` shows a spinner after 250 ms when stdout and stderr are TTYs,
+`TERM` is not `dumb`, and `NO_COLOR` is unset or empty. It updates the current
+Git phase and transfer detail. Clones that finish before the delay print no
+progress line. When those terminal conditions are not met, install prints no
+extra progress output. The final success line remains the same text.
+
+The install calls a clone stalled after `STALL_WINDOW_MS` (60 seconds) without progress.
+Progress resets that window when an object's completed count or received byte
+count increases in the current phase. Rate changes alone do not count. On a
+stall, the error identifies the current phase and includes the latest percent
+and byte count when available, followed by the time without progress.
+
+When both output streams are TTYs, `TERM` is not `dumb`, and `NO_COLOR` is
+unset or empty, the CLI styles usage, plugin list statuses, install success,
+validation success, and errors. Otherwise, output stays plain. `home`,
+`config path`, `config show`, `config show <plugin>`, and both `schema`
+commands never receive styling. `config show` preserves the file text exactly;
+the named config and schema commands print JSON as plain text.
