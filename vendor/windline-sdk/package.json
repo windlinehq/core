@@ -1,7 +1,11 @@
 {
   "name": "@windline/sdk",
-  "version": "0.0.0-local",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
-  "exports": "./index.ts"
+  "exports": {
+    "types": "./index.d.ts",
+    "default": "./index.js"
+  },
+  "types": "./index.d.ts",
+  "files": ["index.d.ts", "index.js"]
 }
