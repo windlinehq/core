@@ -32,7 +32,8 @@ Core checks all manifests and entry files, then checks scope cardinality before
 creating `data/<name>/` for each valid plugin. Core imports each eligible entry in
 the core process. The entry module exports an object with an `init(context)`
 method as its default export. Core awaits `init`. The context contains `name`,
-`dataDir`, `missingWantedScopes`, `scope(ref)`, and `emit(ref, event, data, run?)`.
+`dataDir`, `missingWantedScopes`, `config`, `log(message)`, `scope(ref)`, and
+`emit(ref, event, data, run?)`.
 Plugin authors can import the types from `@windline/sdk`.
 
 A plugin is eligible once every required scope has a started provider for its
@@ -50,6 +51,40 @@ continues starting eligible plugins.
 `startCore({ home, log })` returns the resolved `home`, started `plugins` with
 their manifests and data paths, and `rejected` plugins with their names and
 reasons. `log` defaults to `console.error`.
+
+## Config and logger (provisional)
+
+Core and the CLI own the home root's `config.toml`. Core creates the file empty
+if missing, then reads it once at startup with `Bun.TOML.parse`. For example,
+`[example-plugin]` starts the table for `example-plugin`. An empty file supplies
+no slices. Core skips top-level values that are not tables and tables for
+plugins that are not installed. A parse error stops startup before plugin
+imports or `init`. The error includes `config.toml` and the parser message.
+Core leaves the file contents as written.
+
+`context.config` is a deep frozen copy of the plugin's table, or an empty frozen
+record if there is no table for that plugin. Records have no prototype. Frozen
+arrays retain their usual methods. TOML dates and times are copied as ISO
+strings. Each plugin gets only its own slice. Restart core to read file changes.
+
+`core.schemas()` returns a deep frozen copy of the current started plugins'
+declared schemas, keyed by plugin name. It omits plugins without a schema.
+Core treats each manifest `config` object as opaque data.
+
+`context.log(message)` accepts a string and calls the configured log function
+with one line in the form `plugin <name>: <message>`. Core binds the name when
+it creates the logger and writes control characters and Unicode line separators
+as `\uXXXX` escapes. The logger throws `TypeError` for a message of any other
+type. It works during `init` and throws after a failed start, crash, or stop.
+Errors from the configured log function reach the caller. Core uses its existing
+format for rejection and lifecycle logs.
+
+### Questions for the owner
+
+- Which schema language should the manifest `config` field use for boot
+  validation?
+- Should plugin log lines identify the acting principal? If so, how should the
+  logger get that principal?
 
 ## Lifecycle and crashes (provisional)
 
