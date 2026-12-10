@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ensureHome, startCore } from "@windline/core";
 import { runCli } from "../src/cli";
-import { withTempHome, writePlugin } from "./plugin-fixtures";
+import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 const schema = { properties: { label: { type: "string" } } };
 const configText = [
@@ -56,17 +56,172 @@ async function snapshot(home: string) {
   }));
 }
 
-async function runReadOnly(args: string[], home: string, options: { home?: string } = { home }) {
-  const before = await snapshot(home);
+async function invokeCli(args: string[], options: { home?: string }) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCli(args, {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
   }, options);
-  expect(await snapshot(home)).toEqual(before);
   return { code, out, err };
 }
+
+async function runReadOnly(args: string[], home: string, options: { home?: string } = { home }) {
+  const before = await snapshot(home);
+  const result = await invokeCli(args, options);
+  expect(await snapshot(home)).toEqual(before);
+  return result;
+}
+
+test("sets a key before the next table header", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const first = "[ready]\nold = 1\n\n# Next table.\n";
+    const next = "[[other.items]]\nlabel = 'other'\n";
+    await writeFile(path, first + next);
+    expect(await invokeCli(["config", "set", "ready", "added", "[1, 2]"], { home })).toEqual({
+      code: 0, out: [], err: [],
+    });
+    expect(await readFile(path, "utf8")).toBe(first + "added = [1, 2]\n" + next);
+  });
+});
+
+test("appends a table using the first line ending", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = "# Comment.\r\n[ready]\nold = 1";
+    await writeFile(path, original);
+    expect((await invokeCli(["config", "set", "new", "enabled", "true"], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(original + "\r\n[new]\r\nenabled = true\r\n");
+  });
+});
+
+test("sets a direct key beside an existing dotted table", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = "[ready.nested]\nvalue = 1\n";
+    await writeFile(path, original);
+    expect((await invokeCli(["config", "set", "ready", "__proto__", "2"], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(original + "[ready]\n__proto__ = 2\n");
+  });
+});
+
+test("creates a missing config file without leaving a temporary file", async () => {
+  await withTempHome(async (home) => {
+    expect((await invokeCli(["config", "set", "ready", "enabled", "true"], { home })).code).toBe(0);
+    expect(await readFile(join(home, "config.toml"), "utf8")).toBe("[ready]\nenabled = true\n");
+    expect(await readdir(home)).toEqual(["config.toml"]);
+  });
+});
+
+test("replaces only the value and core reads it at startup", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const beforeValue = [
+      "\uFEFF# Keep this comment.",
+      '  ["re\\u0061dy"]  # Table.',
+      'notes = """',
+      "[other]",
+      "enabled = false",
+      '"""',
+      "",
+      "\tenabled  =\t ",
+    ].join("\r\n");
+    const afterValue = " \t# Keep this comment too.\r\nlabel = 'keep'\r\n\r\n[other]\r\nlast = 1";
+    await writeFile(path, beforeValue + "false" + afterValue);
+    await chmod(path, 0o640);
+    const original = await lstat(path);
+    const plugin = await writePlugin(home, "ready", {}, `
+      export let config;
+      export default { init(context) { config = context.config; } };
+    `);
+    expect((await invokeCli(["config", "set", "ready", "enabled", ' "a#b"\t'], { home })).code).toBe(0);
+    expect(await readFile(path)).toEqual(Buffer.from(beforeValue + '"a#b"' + afterValue));
+    const installed = await lstat(path);
+    expect(installed.mode).toBe(original.mode);
+    expect(installed.ino).not.toBe(original.ino);
+    expect((await readdir(home)).sort()).toEqual(["config.toml", "plugins"]);
+
+    const core = await startCore({ home });
+    try {
+      expect((await loadPlugin(plugin)).config.enabled).toBe("a#b");
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("unsets only the requested line and keeps the table header", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const header = "['ready']\r\n# Keep this comment.\r\n";
+    const rest = "\r\n[other]\r\nvalue = 2\r\n";
+    await writeFile(path, header + "value = 1 # Remove this comment.\r\n" + rest);
+    expect((await invokeCli(["config", "unset", "ready", "value"], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(header + rest);
+  });
+});
+
+test.each([
+  ["quoted key", '[ready]\n"value" = 1\n', /direct bare key/],
+  ["multiline string", '[ready]\nvalue = """one\ntwo"""\n', /multiline/],
+  ["multiline array", "[ready]\nvalue = [\n  1, # First item.\n  2,\n]\n", /multiline/],
+  ["dotted key", "[ready]\nvalue.part = 1\n", /dotted/],
+  ["dotted table", "[ready.value]\npart = 1\n", /dotted/],
+  ["inline table", "ready = { value = 1 }\n", /inline table/],
+  ["array table", "[[ready]]\nvalue = 1\n", /top-level table/],
+  ["duplicate key", "[ready]\nvalue = 1\nvalue = 2\n", /Cannot redefine key/],
+  ["invalid file", "[ready\n", /Invalid config.toml/],
+])("refuses config edits for %s", async (_name, contents, error) => {
+  await withTempHome(async (home) => {
+    await writeFile(join(home, "config.toml"), contents);
+    for (const args of [["set", "ready", "value", "2"], ["unset", "ready", "value"]]) {
+      const result = await runReadOnly(["config", ...args], home);
+      expect(result.code).toBe(1);
+      expect(result.err[0]).toMatch(error);
+    }
+  });
+});
+
+test.each([
+  ["missing key", ["unset", "ready", "missing"], /absent/],
+  ["invalid value", ["set", "ready", "value", "[1,"], /Invalid TOML value/],
+  ["multiline value", ["set", "ready", "value", "1\nextra = 2"], /one line/],
+  ["value with a comment", ["set", "ready", "value", "1 # comment"], /trailing comment/],
+  ["quoted plugin argument", ["set", '"ready"', "value", "2"], /bare TOML keys/],
+  ["dotted key argument", ["unset", "ready", "value.child"], /bare TOML keys/],
+])("keeps the config file on %s error", async (_name, args, error) => {
+  await withTempHome(async (home) => {
+    await writeFile(join(home, "config.toml"), "[ready]\nvalue = 1\n");
+    const result = await runReadOnly(["config", ...args], home);
+    expect(result.code).toBe(1);
+    expect(result.err[0]).toMatch(error);
+  });
+});
+
+test("refuses edits through a config symlink", async () => {
+  await withTempHome(async (home) => {
+    await writeFile(join(home, "target"), "[ready]\nvalue = 1\n");
+    await symlink("target", join(home, "config.toml"));
+    for (const args of [["set", "ready", "value", "2"], ["unset", "ready", "value"]]) {
+      expect(await runReadOnly(["config", ...args], home)).toEqual({
+        code: 1, out: [], err: ["Expected config.toml to be a regular file."],
+      });
+    }
+  });
+});
+
+test("checks the size limit before and after a config edit", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    for (const size of [1024 * 1024 + 1, 1024 * 1024]) {
+      await writeFile(path, "#" + " ".repeat(size - 1));
+      const result = await runReadOnly(["config", "set", "ready", "value", "2"], home);
+      expect(result.code).toBe(1);
+      expect(result.err[0]).toContain("File exceeds the 1 MiB limit.");
+    }
+  });
+});
 
 test("prints the home and config paths", async () => {
   await withCliHome(async (home) => {
@@ -283,9 +438,12 @@ test("prints help to stdout and usage errors to stderr", async () => {
     expect(help.code).toBe(0);
     expect(help.err).toEqual([]);
     expect(help.out[0]).toContain("windline config show [plugin]");
+    expect(help.out[0]).toContain("windline config set <plugin> <key> <value>");
+    expect(help.out[0]).toContain("windline config unset <plugin> <key>");
     expect(help.out[0]).toContain("windline plugin install <source>");
     for (const args of [[], ["unknown"], ["config"], ["plugin"], ["config", "unknown"], ["home", "extra"],
-      ["config", "show", "ready", "extra"], ["schema", "ready", "extra"], ["plugin", "list", "extra"],
+      ["config", "show", "ready", "extra"], ["config", "set", "ready", "value"],
+      ["config", "unset", "ready", "value", "extra"], ["schema", "ready", "extra"], ["plugin", "list", "extra"],
       ["plugin", "install"], ["plugin", "install", "source", "extra"]]) {
       expect(await runReadOnly(args, home)).toEqual({ code: 2, out: [], err: help.out });
     }

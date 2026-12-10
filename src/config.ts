@@ -15,7 +15,7 @@ const reflectApply = Reflect.apply;
 const NativeError = Error;
 const NativeTypeError = TypeError;
 const parseToml = Bun.TOML.parse;
-const MAX_CONFIG_BYTES = 1024 * 1024;
+export const MAX_CONFIG_BYTES = 1024 * 1024;
 
 type TemporalConstructor = { prototype: { toString(): string } };
 const temporal = (globalThis as typeof globalThis & {
@@ -43,6 +43,10 @@ export async function readConfig(home: string): Promise<object> {
   } catch (error) {
     throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
   }
+  return parseConfig(bytes);
+}
+
+export function parseConfig(bytes: Buffer): object {
   if (bytes.byteLength > MAX_CONFIG_BYTES) {
     throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
   }

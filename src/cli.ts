@@ -1,6 +1,7 @@
 import { lstat, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { findConfigSlice, readConfig } from "./config";
+import { editConfig } from "./config-edit";
 import { errorMessage } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
@@ -11,6 +12,8 @@ const usage = `Usage
   windline config path
   windline config show [plugin]
   windline config validate
+  windline config set <plugin> <key> <value>
+  windline config unset <plugin> <key>
   windline plugin list
   windline plugin install <source>
   windline schema [plugin]
@@ -27,7 +30,7 @@ export async function runCli(
   io: { out(line: string): void; err(line: string): void },
   options?: { home?: string },
 ): Promise<number> {
-  const [command, second, third] = args;
+  const [command, second, third, key, value] = args;
   const count = args.length;
   if (command === "--help" && count === 1) {
     io.out(usage);
@@ -35,8 +38,11 @@ export async function runCli(
   }
 
   const validate = command === "config" && second === "validate" && count === 2;
+  const edit = command === "config" && (
+    (second === "set" && count === 5) || (second === "unset" && count === 4)
+  );
   const install = command === "plugin" && second === "install" && third !== undefined && count === 3;
-  const valid = (command === "home" && count === 1) || validate || install ||
+  const valid = (command === "home" && count === 1) || validate || edit || install ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
     (command === "plugin" && second === "list" && count === 2) ||
@@ -66,6 +72,10 @@ export async function runCli(
       const path = join(home, "config.toml");
       if (second === "path") {
         io.out(path);
+        return 0;
+      }
+      if (edit) {
+        editConfig(path, third, key, value);
         return 0;
       }
       if (!(await lstat(path)).isFile()) throw new Error("Expected config.toml to be a regular file.");
@@ -117,7 +127,7 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = errorMessage(error);
-    io.err(install ? terminalLine(message) : message);
+    io.err(install || edit ? terminalLine(message) : message);
     if (validate) io.err(schemaNotice);
     return 1;
   }
