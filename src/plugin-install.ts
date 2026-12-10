@@ -1,8 +1,9 @@
 import { lstat, mkdtemp, rename, rm } from "node:fs/promises";
-import { devNull } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorMessage } from "./errors";
+import { runClone } from "./git-clone";
+import type { CloneOptions } from "./git-clone";
 import { ensurePluginDataDir, pluginDataDir } from "./home";
 import { pluginStagingPrefix, readStagedPluginManifest } from "./manifest";
 
@@ -39,39 +40,11 @@ function entryAt(path: string) {
   });
 }
 
-export async function installPlugin(home: string, repo: string): Promise<string> {
+export async function installPlugin(home: string, repo: string, options?: CloneOptions): Promise<string> {
   const plugins = join(home, "plugins");
   const staging = await mkdtemp(join(plugins, pluginStagingPrefix));
   try {
-    try {
-      const allowed = process.env.GIT_ALLOW_PROTOCOL?.split(":");
-      const protocols = ["file", "https", "ssh"].filter((protocol) => allowed?.includes(protocol) ?? true);
-      const clone = Bun.spawn([
-        "git", "-c", `core.hooksPath=${devNull}`, "-c", "http.followRedirects=false",
-        "clone", "--no-local", "--no-recurse-submodules",
-        "--template=", "--", repo, staging,
-      ], {
-        env: {
-          ...process.env,
-          GIT_ALLOW_PROTOCOL: protocols.join(":"),
-          GIT_CONFIG_GLOBAL: devNull,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_COUNT: "0",
-          GIT_CONFIG_PARAMETERS: undefined,
-          GIT_NO_LAZY_FETCH: "1",
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_ASKPASS: "false",
-          GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
-        },
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "pipe",
-      });
-      const [code, stderr] = await Promise.all([clone.exited, new Response(clone.stderr).text()]);
-      if (code !== 0) throw new Error(stderr.trim() || `Git exited with code ${code}.`);
-    } catch (error) {
-      throw new Error(`Cannot clone plugin source. ${errorMessage(error)}`);
-    }
+    await runClone(repo, staging, options);
 
     const { manifest: { name } } = await readStagedPluginManifest(home, basename(staging));
     if (name.startsWith(pluginStagingPrefix)) {
