@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ensureHome, startCore } from "@windline/core";
 import { runCli } from "../src/cli";
+import { editConfig } from "../src/config-edit";
 import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 const schema = { properties: { label: { type: "string" } } };
@@ -111,6 +113,46 @@ test("creates a missing config file without leaving a temporary file", async () 
     expect((await invokeCli(["config", "set", "ready", "enabled", "true"], { home })).code).toBe(0);
     expect(await readFile(join(home, "config.toml"), "utf8")).toBe("[ready]\nenabled = true\n");
     expect(await readdir(home)).toEqual(["config.toml"]);
+  });
+});
+
+test("refuses a competing unset between the final config check and rename", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    await writeFile(path, "[ready]\nold = 1\n");
+    const rename = fs.renameSync;
+    const publish = spyOn(fs, "renameSync").mockImplementationOnce((from, to) => {
+      expect(() => editConfig(path, "ready", "old")).toThrow("config.toml is locked");
+      rename(from, to);
+    });
+    try {
+      editConfig(path, "ready", "added", "2");
+      expect(publish).toHaveBeenCalledTimes(1);
+    } finally {
+      publish.mockRestore();
+    }
+    expect(await readFile(path, "utf8")).toBe("[ready]\nold = 1\nadded = 2\n");
+    expect(await readdir(home)).toEqual(["config.toml"]);
+  });
+});
+
+test("cleans up a failed config replacement and allows a retry", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = "[ready]\nold = 1\n";
+    await writeFile(path, original);
+    const publish = spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw new Error("Rename failed.");
+    });
+    try {
+      expect(() => editConfig(path, "ready", "old")).toThrow("Rename failed.");
+    } finally {
+      publish.mockRestore();
+    }
+    expect(await readdir(home)).toEqual(["config.toml"]);
+    expect(await readFile(path, "utf8")).toBe(original);
+    editConfig(path, "ready", "old");
+    expect(await readFile(path, "utf8")).toBe("[ready]\n");
   });
 });
 

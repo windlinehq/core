@@ -3,7 +3,6 @@ import {
   unlinkSync, writeFileSync,
 } from "node:fs";
 import type { BigIntStats } from "node:fs";
-import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { MAX_CONFIG_BYTES, parseConfig } from "./config";
@@ -59,8 +58,17 @@ function readEditSource(path: string) {
 }
 
 function writeEdit(path: string, bytes: Buffer, previous: BigIntStats | undefined): void {
-  const temp = join(dirname(path), ".config-" + randomUUID());
-  const fd = openSync(temp, "wx", 0o600);
+  // The temporary file also locks the final metadata check through the rename.
+  const temp = join(dirname(path), ".config-edit.lock");
+  let fd: number;
+  try {
+    fd = openSync(temp, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error("config.toml is locked. Retry or check for a stale .config-edit.lock file.");
+    }
+    throw error;
+  }
   try {
     try {
       writeFileSync(fd, bytes);
