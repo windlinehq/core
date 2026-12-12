@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureHome, startCore } from "@windline/core";
 import { runCli } from "../src/cli";
+import * as homeDirs from "../src/home";
 import { parsePluginSource } from "../src/plugin-install";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
@@ -145,6 +146,32 @@ test.each(["directory", "empty directory", "file", "dangling symlink"])("leaves 
   });
 });
 
+test.skipIf(process.platform === "win32")("reserves the plugin path and keeps files added before rename", async () => {
+  await withInstallHome(async (home, repo) => {
+    commitFixture(repo);
+    const plugins = join(home, "plugins");
+    const marker = join(plugins, "installed", "marker");
+    const rename = fs.rename;
+    const publish = spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+      // A competing creator must not be able to claim the path and then lose it.
+      await expect(mkdir(to)).rejects.toMatchObject({ code: "EEXIST" });
+      await writeFile(marker, "keep");
+      await rename(from, to);
+    });
+    try {
+      expect(await cli(home, "plugin", "install", repo)).toEqual({
+        code: 1, out: [], err: ['Plugin path for "installed" already exists.'],
+      });
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(await readFile(marker, "utf8")).toBe("keep");
+      expect(await readdir(plugins)).toEqual(["installed"]);
+      expect(await readdir(join(home, "data"))).toEqual([]);
+    } finally {
+      publish.mockRestore();
+    }
+  });
+});
+
 test("publishes one checkout when two installs use the same manifest name", async () => {
   await withInstallHome(async (home, repo) => {
     commitFixture(repo);
@@ -196,10 +223,11 @@ test("removes staging when Git is missing from PATH", async () => {
   });
 });
 
-test.each(["rename", "mkdir"] as const)("cleans up after %s fails", async (operation) => {
+test.each(["rename", "data directory creation"] as const)("cleans up after %s fails", async (operation) => {
   await withInstallHome(async (home, repo) => {
     commitFixture(repo);
-    const failure = spyOn(fs, operation).mockRejectedValueOnce(new Error("Filesystem error."));
+    const failure = operation === "rename" ? spyOn(fs, "rename") : spyOn(homeDirs, "ensurePluginDataDir");
+    failure.mockRejectedValueOnce(new Error("Filesystem error."));
     try {
       const result = await cli(home, "plugin", "install", repo);
       expect(failure).toHaveBeenCalledTimes(1);

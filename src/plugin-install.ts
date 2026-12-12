@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm, rmdir } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorMessage } from "./errors";
@@ -59,14 +59,27 @@ export async function installPlugin(home: string, repo: string, options?: CloneO
 
     const destination = join(plugins, name);
     const collision = `Plugin path for ${JSON.stringify(name)} already exists.`;
-    // A plain rename can replace an empty directory created after this check.
-    if (await entryAt(destination)) throw new Error(collision);
-    await rename(staging, destination).catch(async (error) => {
-      if (error.code === "EEXIST" || error.code === "ENOTEMPTY" || await entryAt(destination)) {
+    let reserved = false;
+    try {
+      // POSIX rename replaces empty directories. Claim the name with exclusive
+      // mkdir first. Windows already refuses to replace a directory.
+      if (process.platform !== "win32") {
+        await mkdir(destination, { mode: 0o700 });
+        reserved = true;
+      }
+      await rename(staging, destination);
+    } catch (error) {
+      if (reserved) {
+        // Only remove an empty reservation. Another writer may have added files.
+        await rmdir(destination).catch((failure: NodeJS.ErrnoException) => {
+          if (failure.code !== "ENOENT" && failure.code !== "ENOTEMPTY" && failure.code !== "EEXIST") throw failure;
+        });
+      }
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" || await entryAt(destination)) {
         throw new Error(collision);
       }
       throw error;
-    });
+    }
     try {
       await ensurePluginDataDir(home, name);
     } catch (error) {
