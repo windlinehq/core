@@ -57,6 +57,8 @@ function spawnClone(repo: string, staging: string) {
         GIT_NO_LAZY_FETCH: "1",
         GIT_TERMINAL_PROMPT: "0",
         GIT_ASKPASS: "false",
+        SSH_ASKPASS: "false",
+        SSH_ASKPASS_REQUIRE: "never",
         GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
       },
       detached: true,

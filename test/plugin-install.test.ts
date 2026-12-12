@@ -113,6 +113,26 @@ test("clones without templates or inherited Git configuration", async () => {
   });
 });
 
+test("overrides inherited Git and SSH prompts during clone", async () => {
+  await withInstallHome(async (home, repo) => {
+    const bin = join(home, "core");
+    await writeFile(join(bin, "git"), `#!/bin/sh
+printf '%s|' "$GIT_TERMINAL_PROMPT" "$GIT_ASKPASS" "$SSH_ASKPASS" "$SSH_ASKPASS_REQUIRE" "$GIT_SSH_COMMAND" >&2
+exit 1
+`, { mode: 0o755 });
+    const result = installFromBin(home, repo, {
+      PATH: bin,
+      GIT_TERMINAL_PROMPT: "1",
+      GIT_ASKPASS: "prompt",
+      SSH_ASKPASS: "prompt",
+      SSH_ASKPASS_REQUIRE: "force",
+      GIT_SSH_COMMAND: "ssh -o BatchMode=no",
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString().trim()).toBe("Cannot clone plugin source. 0|false|false|never|ssh -o BatchMode=yes|");
+  });
+});
+
 test("narrows Git's inherited protocol list", async () => {
   await withInstallHome(async (home, repo) => {
     const bin = join(home, "core");
