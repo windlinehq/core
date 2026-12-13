@@ -106,8 +106,11 @@ export async function runCli(
       if (validate) {
         const parsed = await readConfig(home);
         const pluginsDir = join(home, "plugins");
-        const pluginsStat = await lstat(pluginsDir).catch(() => undefined);
-        if (pluginsStat?.isDirectory()) {
+        const pluginsStat = await lstat(pluginsDir).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        if (pluginsStat) {
+          if (!pluginsStat.isDirectory()) throw new Error("Expected plugins/ to be a directory.");
           const folders = await listPluginFolders(home);
           for (const folder of folders) {
             const plugin = await readPluginManifest(home, folder).catch(() => undefined);

@@ -522,3 +522,13 @@ test.each(["config.toml", "data", "data/core.sqlite", "data/ready"])(
     });
   },
 );
+
+test("config validate refuses a linked plugin directory instead of skipping all schemas", async () => {
+  await withCliHome(async (home) => {
+    await rename(join(home, "plugins"), join(home, "saved"));
+    await symlink("saved", join(home, "plugins"), "dir");
+    expect(await runReadOnly(["config", "validate"], home)).toEqual({
+      code: 1, out: [], err: ["Expected plugins/ to be a directory."],
+    });
+  });
+});
