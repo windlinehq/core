@@ -74,7 +74,7 @@ and the core permissions SQLite database in the Windline data directory.
 - [x] Store users, groups (no nesting), principal attachments, auth attachments with unique `(provider, externalId)`, allow/deny permission lists, hashed tokens, and revoked delegations in `bun:sqlite` (`data/core.sqlite`).
 - [x] Provide the hardcoded `root` user that always holds `*`, can never be denied or deleted, and can attach to `auth@1` providers.
 - [x] Support LuckPerms-style trailing `.*` wildcards and bare `*`, rejecting mid-path wildcards and malformed nodes, with deny-always-wins across user and groups.
-- [x] Enforce `permissions.edit` and grant-only-what-you-hold for user/group grants, group memberships, and deny removal, plus `users.manage`, `tokens.mint`, and `tokens.revoke`.
+- [x] Enforce `permissions.edit` and grant-only-what-you-hold for user/group grants, group memberships, and deny removal, plus `users.manage`, per-user `authentication.<encoded-user>.mintToken` (auto-granted on user creation and backfilled once for existing users), and `tokens.revoke`.
 - [x] Mint, verify, and manually revoke SHA-256 hashed opaque login tokens with configurable default and maximum TTLs and no refresh tokens.
 - [x] Mint and persist `root`'s long-lived CLI token (`data/root-cli.token`, mode `0o600`) and pass it directly in `windline plugin run`.
 - [x] Sign and verify Ed25519 delegations (`data/core-delegation.key`, mode `0o600`) requiring a valid user token to sign, checking signature, expiry, revocation, and delegated plugin/caller match.

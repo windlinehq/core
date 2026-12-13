@@ -44,7 +44,7 @@ The context passed to `init` contains:
 - `log(message)`
 - `scope(ref)` for single-provider scopes
 - `scopes` (`providers(ref)`, `call(ref, providerName, method, ...args)`, `as(suffix)`)
-- `permissions` (`check(...)`, `checkBoth(...)`, plus permission-gated admin helpers for users, groups, principals, auth attachments, grants, and denies)
+- `permissions` (`check(...)`, `checkBoth(...)`, `mintTokenNode(...)`, plus permission-gated admin helpers for users, groups, principals, auth attachments, grants, and denies)
 - `tokens` (`mint(...)`, `verify(...)`, `revoke(...)`, `signDelegation(...)`, `verifyDelegation(...)`, `revokeDelegation(...)`)
 - `emit(ref, event, data, run?, options?)`
 
@@ -217,11 +217,23 @@ directory.
   wildcards and malformed nodes are rejected.
 - Deny always wins across user and group lists (except for `root`).
 - Admin mutations on `context.permissions` and `context.tokens` are gated by
-  permission nodes (`permissions.edit`, `users.manage`, `tokens.mint`,
-  `tokens.revoke`) and enforce grant-only-what-you-hold, including group edits,
-  membership changes, and removing denies. Issuing a login or attaching an
-  identity also requires the target account's grants, including group grants.
-  Access to the root account requires `*`.
+  permission nodes (`permissions.edit`, `users.manage`, `tokens.revoke`, and
+  `authentication.<encoded-user>.mintToken` for minting) and enforce
+  grant-only-what-you-hold, including group edits, membership changes, and
+  removing denies. Issuing a login or attaching an identity also requires the
+  target account's grants, including group grants. Access to the root account
+  requires `*`.
+- Core automatically grants each user `authentication.<encoded-user>.mintToken`
+  as a user-level grant when the user is created, and runs a one-time backfill
+  for existing users (including `root`) when opening a pre-migration store so
+  deliberately revoked grants are not restored on later restarts. Holding
+  `authentication.*` covers minting for any user (subject to the target
+  account's grants). User IDs are encoded into one node segment by leaving
+  ASCII letters, digits, and `-` literal and encoding every other UTF-8 byte
+  (including `_`) as `_` plus two uppercase hex digits (for example `"a@b"`
+  becomes `"a_40b"` and `"a_b"` becomes `"a_5Fb"`). Plugins build the node with
+  `context.permissions.mintTokenNode(userId)`, and core exports
+  `encodeUserIdSegment`, `decodeUserIdSegment`, and `mintTokenPermissionNode`.
 - Opaque random login tokens (`wlt_...`) are stored as SHA-256 hashes with
   configurable default (24 hours) and maximum (30 days) TTLs and manual
   revocation.
