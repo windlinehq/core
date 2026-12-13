@@ -114,13 +114,16 @@ export interface PermissionLists {
   readonly deny: readonly string[];
 }
 
-export interface PermissionCheckInput {
-  readonly permission: string;
+export interface PermissionCheckSubject {
   readonly userId?: string;
   readonly principal?: string;
   readonly token?: string;
   readonly delegation?: string;
   readonly caller?: string;
+}
+
+export interface PermissionCheckInput extends PermissionCheckSubject {
+  readonly permission: string;
 }
 
 export interface PermissionCheckResult {
@@ -129,8 +132,23 @@ export interface PermissionCheckResult {
   readonly reason?: string;
 }
 
+export interface PermissionCheckBothInput {
+  readonly permissions: readonly string[];
+  readonly first: PermissionCheckSubject;
+  readonly second: PermissionCheckSubject;
+}
+
+export interface PermissionCheckBothResult {
+  readonly allowed: boolean;
+  readonly reason?: string;
+  readonly userIds?: readonly [string, string];
+  readonly deniedUserId?: string;
+  readonly deniedPermission?: string;
+}
+
 export interface PermissionsHandle {
   readonly check: (input: PermissionCheckInput) => PermissionCheckResult;
+  readonly checkBoth: (input: PermissionCheckBothInput) => PermissionCheckBothResult;
   readonly getUser: (userId: string) => CoreUser | null;
   readonly listUsers: () => CoreUser[];
   readonly createUser: (userId: string, options?: { displayName?: string; actor?: AdminActor }) => CoreUser;

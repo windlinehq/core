@@ -1,7 +1,10 @@
 import type {
   AdminActor,
+  PermissionCheckBothInput,
+  PermissionCheckBothResult,
   PermissionCheckInput,
   PermissionCheckResult,
+  PermissionCheckSubject,
   PermissionsHandle,
   TokensHandle,
 } from "@windline/sdk";
@@ -221,7 +224,81 @@ function createAuthorization(
     throw new Error("Permission check requires one of delegation, token, principal, or userId.");
   }
 
-  return { resolveActor, requireActorPermission, requireAccountAccess, check };
+  function subjectToCheckInput(subject: PermissionCheckSubject, permission: string): PermissionCheckInput {
+    return {
+      permission,
+      userId: subject.userId,
+      principal: subject.principal,
+      token: subject.token,
+      delegation: subject.delegation,
+      caller: subject.caller,
+    };
+  }
+
+  function assertSubjectObject(subject: unknown, slot: "first" | "second"): asserts subject is PermissionCheckSubject {
+    if (typeof subject !== "object" || subject === null || Array.isArray(subject)) {
+      throw new Error(`Permission check requires a valid ${slot} subject object.`);
+    }
+  }
+
+  function checkBoth(input: PermissionCheckBothInput): PermissionCheckBothResult {
+    if (typeof input !== "object" || input === null || Array.isArray(input)) {
+      throw new Error("Permission check input must be an object.");
+    }
+    const { permissions, first, second } = input;
+    if (!Array.isArray(permissions) || permissions.length === 0) {
+      throw new Error("Permission check requires a non-empty permissions array.");
+    }
+    const nodes: string[] = [];
+    for (let i = 0; i < permissions.length; i++) {
+      const node = permissions[i];
+      assertValidPermissionNode(node);
+      nodes.push(node);
+    }
+    assertSubjectObject(first, "first");
+    assertSubjectObject(second, "second");
+
+    let resolvedUserIds: readonly [string, string] | undefined;
+
+    for (let i = 0; i < nodes.length; i++) {
+      const permission = nodes[i];
+      const firstResult = check(subjectToCheckInput(first, permission));
+      const secondResult = check(subjectToCheckInput(second, permission));
+
+      if (!firstResult.allowed && firstResult.userId === undefined) {
+        return freeze({ allowed: false, reason: firstResult.reason });
+      }
+      if (!secondResult.allowed && secondResult.userId === undefined) {
+        return freeze({ allowed: false, reason: secondResult.reason });
+      }
+
+      const userIds = resolvedUserIds ?? freeze([firstResult.userId!, secondResult.userId!] as const);
+      resolvedUserIds = userIds;
+
+      if (!firstResult.allowed) {
+        return freeze({
+          allowed: false,
+          reason: firstResult.reason,
+          userIds,
+          deniedUserId: firstResult.userId,
+          deniedPermission: permission,
+        });
+      }
+      if (!secondResult.allowed) {
+        return freeze({
+          allowed: false,
+          reason: secondResult.reason,
+          userIds,
+          deniedUserId: secondResult.userId,
+          deniedPermission: permission,
+        });
+      }
+    }
+
+    return freeze({ allowed: true, userIds: resolvedUserIds! });
+  }
+
+  return { resolveActor, requireActorPermission, requireAccountAccess, check, checkBoth };
 }
 
 function createPermissionsHandle(
@@ -230,7 +307,7 @@ function createPermissionsHandle(
   plugin?: PluginOptions,
 ): PermissionsHandle {
   const { store } = options;
-  const { resolveActor, requireActorPermission, requireAccountAccess, check } = createAuthorization(options, plugin);
+  const { resolveActor, requireActorPermission, requireAccountAccess, check, checkBoth } = createAuthorization(options, plugin);
   const { EDIT, USERS_MANAGE } = PERMISSION_NODES;
 
   function authorize(actor: AdminActor | undefined, node: string, action: string): ResolvedActor {
@@ -252,6 +329,7 @@ function createPermissionsHandle(
 
   return bindHandle<PermissionsHandle>({
     check,
+    checkBoth,
     getUser: (userId) => store.getUser(userId),
     listUsers: () => store.listUsers(),
     getGroup: (groupId) => store.getGroup(groupId),
