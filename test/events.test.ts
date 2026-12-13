@@ -490,7 +490,7 @@ test.each([
   ["an inherited key", `hooks: Object.create({ "${hookKey}": {} }),`, `Missing implementation for hook "${hookKey}".`],
   ["an array for a hook", `hooks: { "${hookKey}": [] },`, `Implementation for hook "${hookKey}" must be an object.`],
   ["a non-function stage", `hooks: { "${hookKey}": { pre: true } },`, `Stage "pre" of hook "${hookKey}" must be a function.`],
-  ["an extra stage", `hooks: { "${hookKey}": { run() {} } },`, `Unexpected stage in hook "${hookKey}". Expected pre or end.`],
+  ["an extra stage", `hooks: { "${hookKey}": { run() {} } },`, `Unexpected stage in hook "${hookKey}". Expected edit, check, pre, or end.`],
 ])("rejects hook declarations with %s before init", async (_description, fields, message) => {
   await withTempHome(async (home) => {
     const observer = await writePlugin(home, "observer", { hooks: [hookKey] }, `

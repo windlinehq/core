@@ -1,6 +1,11 @@
 import type {
-  EmitResult, EventCancel, EventEnd, EventEnvelope, EventHookError, EventHooks, PluginContext, ScopeRef,
+  EmitOptions, EmitResult, EventCancel, EventEnd, EventEnvelope, EventHookError, EventHooks, JsonSchema,
+  PluginContext, PluginLifecycleEvent, ScopeRef,
 } from "@windline/sdk";
+import { deepFreeze, mergeDrafts, type EditorDraft } from "./event-patch";
+import { compileJsonSchema, type CompiledJsonSchema } from "./schema";
+
+export const DEFAULT_CHECK_TIMEOUT_MS = 30_000;
 
 const objectCreate = Object.create;
 const objectDefineProperty = Object.defineProperty;
@@ -11,12 +16,40 @@ const reflectApply = Reflect.apply;
 const reflectOwnKeys = Reflect.ownKeys;
 const arrayIsArray = Array.isArray;
 const arraySort = Array.prototype.sort;
+const stringIndexOf = String.prototype.indexOf;
+const stringSlice = String.prototype.slice;
 const jsonStringify = JSON.stringify;
 const NativeError = Error;
+const NativeRangeError = RangeError;
 const NativeTypeError = TypeError;
+const NativePromise = Promise;
+const promiseResolve = Promise.resolve;
+const promiseThen = Promise.prototype.then;
+const clone = structuredClone;
+const nativeSetTimeout = setTimeout;
+const nativeClearTimeout = clearTimeout;
+const numberIsFinite = Number.isFinite;
 
-type Hook = { key: string; pre?: EventHooks["pre"]; end?: EventHooks["end"] };
-type RegisteredHook = Hook & { by: string };
+export type Hook = {
+  key: string;
+  edit?: EventHooks["edit"];
+  check?: EventHooks["check"];
+  pre?: EventHooks["pre"];
+  end?: EventHooks["end"];
+};
+
+export type RegisteredHook = Hook & { by: string };
+
+export interface EventSchemaEntry {
+  readonly key: string;
+  readonly validate: CompiledJsonSchema;
+}
+
+export interface EventBusOptions {
+  readonly checkTimeoutMs?: number;
+}
+
+export type CoreLifecycleEventName = "PluginKIA" | "PluginMIA" | "PluginUnloaded";
 
 function ownValue(value: object, key: PropertyKey): unknown {
   const property = objectGetOwnPropertyDescriptor(value, key);
@@ -52,19 +85,24 @@ export function readEventHooks(keys: string[], definition: object): Hook[] {
     const hook = ownValue(declared, key);
     if (!isObject(hook)) throw new NativeError(`Implementation for hook ${jsonStringify(key)} must be an object.`);
 
-    const checkedHook: Hook = { key, pre: undefined, end: undefined };
+    const checkedHook: Hook = { key, edit: undefined, check: undefined, pre: undefined, end: undefined };
     const stages = reflectOwnKeys(hook);
     for (let j = 0; j < stages.length; j++) {
       const stage = stages[j];
-      if (stage !== "pre" && stage !== "end") {
-        throw new NativeError(`Unexpected stage in hook ${jsonStringify(key)}. Expected pre or end.`);
+      if (stage !== "edit" && stage !== "check" && stage !== "pre" && stage !== "end") {
+        throw new NativeError(`Unexpected stage in hook ${jsonStringify(key)}. Expected edit, check, pre, or end.`);
       }
       const fn = ownValue(hook, stage);
       if (typeof fn !== "function") {
         throw new NativeError(`Stage "${stage}" of hook ${jsonStringify(key)} must be a function.`);
       }
-      if (stage === "pre") checkedHook.pre = fn as Hook["pre"];
+      if (stage === "edit") checkedHook.edit = fn as Hook["edit"];
+      else if (stage === "check") checkedHook.check = fn as Hook["check"];
+      else if (stage === "pre") checkedHook.pre = fn as Hook["pre"];
       else checkedHook.end = fn as Hook["end"];
+    }
+    if (checkedHook.pre && checkedHook.check) {
+      throw new NativeError(`Hook ${jsonStringify(key)} cannot declare both "pre" and "check".`);
     }
     append(checked, checkedHook);
   }
@@ -73,6 +111,34 @@ export function readEventHooks(keys: string[], definition: object): Hook[] {
     if (missing[key]) throw new NativeError(`Missing implementation for hook ${jsonStringify(key)}.`);
   }
   return checked;
+}
+
+export function readEventSchemas(provides: ScopeRef[], definition: object): EventSchemaEntry[] {
+  const eventSchemas = ownValue(definition, "eventSchemas");
+  if (eventSchemas === undefined) return [];
+  if (!isObject(eventSchemas)) throw new NativeError("The eventSchemas field must be an object.");
+
+  const allowedScopes = objectCreate(null) as Record<string, true | undefined>;
+  for (let i = 0; i < provides.length; i++) allowedScopes[provides[i]] = true;
+
+  const compiled: EventSchemaEntry[] = [];
+  const actual = reflectOwnKeys(eventSchemas);
+  for (let i = 0; i < actual.length; i++) {
+    const key = actual[i];
+    if (typeof key !== "string") {
+      throw new NativeError("Unexpected event schema symbol.");
+    }
+    const separator = reflectApply(stringIndexOf, key, [":"]);
+    const scopeRef = separator > 0 ? reflectApply(stringSlice, key, [0, separator]) : "";
+    const eventName = separator > 0 ? reflectApply(stringSlice, key, [separator + 1]) : "";
+    if (separator <= 0 || eventName.length === 0 || !allowedScopes[scopeRef]) {
+      throw new NativeError(`Unexpected event schema ${jsonStringify(key)}. Expected "<scopeRef>:<eventName>" for a provided scope.`);
+    }
+    const schema = ownValue(eventSchemas, key);
+    const validate = compileJsonSchema(schema as JsonSchema);
+    append(compiled, objectFreeze({ __proto__: null, key, validate }));
+  }
+  return compiled;
 }
 
 function errorMessage(error: unknown): string {
@@ -84,16 +150,66 @@ function errorMessage(error: unknown): string {
   return "Unknown error.";
 }
 
-async function runPre(hook: RegisteredHook, envelope: EventEnvelope, cancels: EventCancel[]): Promise<void> {
-  const { by, pre } = hook;
+async function runEdit(
+  hook: RegisteredHook,
+  ref: ScopeRef,
+  event: string,
+  emitter: string,
+  draft: unknown,
+  cancels: EventCancel[],
+): Promise<void> {
+  const { by, edit } = hook;
+  const envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter, data: draft }) as EventEnvelope<unknown, ScopeRef>;
   try {
-    const decision = await pre?.(envelope);
-    if (decision && ownValue(decision, "cancel") === true) {
+    await edit?.(envelope);
+  } catch (error) {
+    append(cancels, objectFreeze({ __proto__: null, by, reason: errorMessage(error) }));
+  }
+}
+
+async function runCheckWithTimeout(
+  hook: RegisteredHook,
+  fn: NonNullable<EventHooks["check"]>,
+  envelope: EventEnvelope,
+  cancels: EventCancel[],
+  checkTimeoutMs: number,
+): Promise<void> {
+  const { by } = hook;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  const hookPromise = new NativePromise<unknown>((resolve, reject) => {
+    try {
+      reflectApply(promiseThen, reflectApply(promiseResolve, NativePromise, [fn(envelope)]), [resolve, reject]);
+    } catch (error) {
+      reject(error);
+    }
+  });
+
+  // Observe late rejections so a timed-out hook never triggers an unhandled rejection.
+  reflectApply(promiseThen, hookPromise, [undefined, () => {}]);
+
+  const timeoutPromise = new NativePromise<never>((_, reject) => {
+    timer = nativeSetTimeout(() => {
+      timedOut = true;
+      reject(new NativeError(`Check hook timed out after ${checkTimeoutMs}ms.`));
+    }, checkTimeoutMs);
+  });
+
+  try {
+    const decision = await new NativePromise<unknown>((resolve, reject) => {
+      reflectApply(promiseThen, hookPromise, [resolve, reject]);
+      reflectApply(promiseThen, timeoutPromise, [resolve, reject]);
+    });
+    if (decision && typeof decision === "object" && ownValue(decision, "cancel") === true) {
       const reason = ownValue(decision, "reason");
       append(cancels, objectFreeze({ __proto__: null, by, ...(typeof reason === "string" ? { reason } : {}) }));
     }
   } catch (error) {
-    append(cancels, objectFreeze({ __proto__: null, by, reason: errorMessage(error) }));
+    const reason = timedOut ? `Check hook timed out after ${checkTimeoutMs}ms.` : errorMessage(error);
+    append(cancels, objectFreeze({ __proto__: null, by, reason }));
+  } finally {
+    if (timer !== undefined) nativeClearTimeout(timer);
   }
 }
 
@@ -112,19 +228,31 @@ async function finishStage<T extends { readonly by: string }>(jobs: Promise<void
   objectFreeze(results);
 }
 
-export function createEventBus() {
+export function createEventBus(options?: EventBusOptions) {
+  if (options !== undefined && !isObject(options)) {
+    throw new NativeTypeError("Event bus options must be an object.");
+  }
+  const rawTimeout = options === undefined ? DEFAULT_CHECK_TIMEOUT_MS : ownValue(options, "checkTimeoutMs");
+  const candidateTimeout = rawTimeout === undefined ? DEFAULT_CHECK_TIMEOUT_MS : rawTimeout;
+  if (typeof candidateTimeout !== "number" || !numberIsFinite(candidateTimeout) || candidateTimeout <= 0) {
+    throw new NativeRangeError("Event bus checkTimeoutMs must be a positive finite number.");
+  }
+  const checkTimeoutMs: number = candidateTimeout;
+
   const entries = objectCreate(null) as Record<string, RegisteredHook[] | undefined>;
+  const schemas = objectCreate(null) as Record<string, CompiledJsonSchema | undefined>;
 
   function bindEmitter(principal: string, provides: ScopeRef[], checkActive: () => void) {
     const refs = objectCreate(null) as Partial<Record<ScopeRef, true>>;
     for (let i = 0; i < provides.length; i++) refs[provides[i]] = true;
     let started = false;
 
-    const emit: PluginContext["emit"] = async <Data, Result>(
+    const emit: PluginContext["emit"] = async <Data, Result = undefined>(
       ref: ScopeRef,
       event: string,
       data: Data,
-      run?: (envelope: EventEnvelope<Data>) => Result | Promise<Result>,
+      run?: (envelope: EventEnvelope<Data, ScopeRef>) => Result | Promise<Result>,
+      emitOptions?: EmitOptions,
     ): Promise<EmitResult<Result>> => {
       checkActive();
       if (typeof ref !== "string") throw new NativeTypeError("Event scope reference must be a string.");
@@ -133,16 +261,99 @@ export function createEventBus() {
       if (typeof event !== "string" || event.length === 0) throw new NativeTypeError("Event name must be a non-empty string.");
       if (run !== undefined && typeof run !== "function") throw new NativeTypeError("Event run must be a function.");
 
-      const envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data });
-      const hooks = entries[`${ref}:${event}`] ?? [];
-      const hookCount = hooks.length;
-      const cancels: EventCancel[] = [];
-      const preJobs: Promise<void>[] = [];
-      for (let i = 0; i < hookCount; i++) {
-        if (hooks[i].pre) append(preJobs, runPre(hooks[i], envelope, cancels));
+      let perEmitValidator: CompiledJsonSchema | undefined;
+      if (emitOptions !== undefined) {
+        if (!isObject(emitOptions)) throw new NativeTypeError("Event emit options must be an object.");
+        const rawSchema = ownValue(emitOptions, "schema");
+        if (rawSchema !== undefined) {
+          perEmitValidator = compileJsonSchema(rawSchema as JsonSchema);
+        }
       }
-      // Combining edits from concurrent pre hooks is still undecided.
-      await finishStage(preJobs, cancels);
+
+      const key = `${ref}:${event}`;
+      const hooks = entries[key] ?? [];
+      const hookCount = hooks.length;
+      const schemaValidator = perEmitValidator ?? schemas[`${principal}::${key}`];
+
+      let hasEdit = false;
+      let hasCheck = false;
+      for (let i = 0; i < hookCount; i++) {
+        if (hooks[i].edit) hasEdit = true;
+        if (hooks[i].check) hasCheck = true;
+      }
+      const hasSchema = schemaValidator !== undefined;
+      const useQ15 = hasEdit || hasCheck || hasSchema;
+
+      const cancels: EventCancel[] = [];
+      let envelope: EventEnvelope<Data, ScopeRef>;
+
+      if (useQ15) {
+        let originalSnapshot: unknown;
+        try {
+          originalSnapshot = clone(data);
+        } catch (error) {
+          throw new NativeError(`Event payload is not cloneable for Q15 pre-hook pipeline. ${errorMessage(error)}`);
+        }
+
+        let candidateData: unknown = originalSnapshot;
+
+        if (hasEdit) {
+          const drafts: EditorDraft[] = [];
+          const editJobs: Promise<void>[] = [];
+          for (let i = 0; i < hookCount; i++) {
+            const hook = hooks[i];
+            if (!hook.edit) continue;
+            const draft = clone(originalSnapshot);
+            append(drafts, { by: hook.by, draft });
+            append(editJobs, runEdit(hook, ref, event, principal, draft, cancels));
+          }
+          for (let i = 0; i < editJobs.length; i++) await editJobs[i];
+
+          if (cancels.length === 0) {
+            const merged = mergeDrafts(originalSnapshot, drafts);
+            if (!merged.ok) {
+              append(cancels, objectFreeze({ __proto__: null, by: merged.by, reason: merged.reason }));
+            } else {
+              candidateData = merged.value;
+            }
+          }
+        }
+
+        if (cancels.length === 0 && schemaValidator) {
+          const validation = schemaValidator(candidateData);
+          if (!validation.valid) {
+            append(cancels, objectFreeze({
+              __proto__: null,
+              by: "core",
+              reason: `Event payload failed schema validation. ${validation.message ?? "Validation failed."}`,
+            }));
+          }
+        }
+
+        if (cancels.length === 0) {
+          const approvedData = deepFreeze(clone(candidateData)) as Data;
+          envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data: approvedData }) as EventEnvelope<Data, ScopeRef>;
+          const checkJobs: Promise<void>[] = [];
+          for (let i = 0; i < hookCount; i++) {
+            const fn = hooks[i].check ?? hooks[i].pre;
+            if (fn) append(checkJobs, runCheckWithTimeout(hooks[i], fn, envelope, cancels, checkTimeoutMs));
+          }
+          await finishStage(checkJobs, cancels);
+        } else {
+          const frozenOriginal = deepFreeze(clone(originalSnapshot)) as Data;
+          envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data: frozenOriginal }) as EventEnvelope<Data, ScopeRef>;
+          await finishStage([], cancels);
+        }
+      } else {
+        envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data }) as EventEnvelope<Data, ScopeRef>;
+        const preJobs: Promise<void>[] = [];
+        for (let i = 0; i < hookCount; i++) {
+          const fn = hooks[i].pre;
+          if (fn) append(preJobs, runCheckWithTimeout(hooks[i], fn, envelope, cancels, checkTimeoutMs));
+        }
+        await finishStage(preJobs, cancels);
+      }
+
       const cancelled = cancels.length > 0;
 
       let result: Result | undefined;
@@ -171,15 +382,21 @@ export function createEventBus() {
 
     return {
       emit,
-      start(hooks: Hook[]) {
+      start(hooks: Hook[], eventSchemas?: EventSchemaEntry[]) {
         for (let i = 0; i < hooks.length; i++) {
           const hook = hooks[i];
           const registered = entries[hook.key] ??= [];
           append(registered, { ...hook, by: principal });
         }
+        if (eventSchemas) {
+          for (let i = 0; i < eventSchemas.length; i++) {
+            const entry = eventSchemas[i];
+            schemas[`${principal}::${entry.key}`] = entry.validate;
+          }
+        }
         started = true;
       },
-      unregister(keys: string[]) {
+      unregister(keys: string[], eventSchemaKeys?: string[]) {
         for (let i = 0; i < keys.length; i++) {
           const key = keys[i];
           const registered = entries[key] ?? [];
@@ -191,9 +408,61 @@ export function createEventBus() {
           if (remaining.length) entries[key] = remaining;
           else delete entries[key];
         }
+        if (eventSchemaKeys) {
+          for (let i = 0; i < eventSchemaKeys.length; i++) {
+            delete schemas[`${principal}::${eventSchemaKeys[i]}`];
+          }
+        }
       },
     };
   }
 
-  return { bindEmitter };
+  function snapshotHooks(key: string): readonly RegisteredHook[] {
+    const registered = entries[key] ?? [];
+    const copy: RegisteredHook[] = [];
+    for (let i = 0; i < registered.length; i++) append(copy, registered[i]);
+    return copy;
+  }
+
+  async function emitCore(
+    event: CoreLifecycleEventName,
+    data: PluginLifecycleEvent,
+    options?: { hooks?: readonly RegisteredHook[]; excludePrincipal?: string },
+  ): Promise<EmitResult<undefined>> {
+    const envelope: EventEnvelope<PluginLifecycleEvent, "core"> = objectFreeze({
+      __proto__: null,
+      scope: "core" as const,
+      event,
+      emitter: "core",
+      data: deepFreeze(clone(data)),
+    });
+    const sourceHooks = options?.hooks ?? (entries[`core:${event}`] ?? []);
+    const exclude = options?.excludePrincipal;
+    const hooks: RegisteredHook[] = [];
+    for (let i = 0; i < sourceHooks.length; i++) {
+      if (exclude === undefined || sourceHooks[i].by !== exclude) {
+        append(hooks, sourceHooks[i]);
+      }
+    }
+    const hookCount = hooks.length;
+    const cancels: EventCancel[] = [];
+    const checkJobs: Promise<void>[] = [];
+    for (let i = 0; i < hookCount; i++) {
+      const fn = hooks[i].check ?? hooks[i].pre;
+      if (fn) append(checkJobs, runCheckWithTimeout(hooks[i], fn, envelope, cancels, checkTimeoutMs));
+    }
+    await finishStage(checkJobs, cancels);
+    const cancelled = cancels.length > 0;
+
+    const endInfo: EventEnd = objectFreeze({ __proto__: null, envelope, cancelled, cancels });
+    const errors: EventHookError[] = [];
+    const endJobs: Promise<void>[] = [];
+    for (let i = 0; i < hookCount; i++) {
+      if (hooks[i].end) append(endJobs, runEnd(hooks[i], endInfo, errors));
+    }
+    await finishStage(endJobs, errors);
+    return objectFreeze({ __proto__: null, cancelled, cancels, result: undefined, errors });
+  }
+
+  return { bindEmitter, snapshotHooks, emitCore };
 }
