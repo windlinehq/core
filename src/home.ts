@@ -1,4 +1,4 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -8,14 +8,18 @@ export function resolveHome(options: { home?: string } = {}): string {
 
 export async function ensureHome(home: string): Promise<void> {
   for (const directory of ["core", "plugins", "data"]) {
-    await mkdir(join(home, directory), { recursive: true });
+    const path = join(home, directory);
+    await mkdir(path, { recursive: true });
+    if (!(await lstat(path)).isDirectory()) throw new Error(`Expected ${directory}/ to be a directory.`);
   }
 
   try {
     await writeFile(join(home, "config.toml"), "", { flag: "wx" });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    if (!(await stat(join(home, "config.toml"))).isFile()) throw error;
+    if (!(await lstat(join(home, "config.toml"))).isFile()) {
+      throw new Error("Expected config.toml to be a regular file.");
+    }
   }
 }
 
@@ -31,5 +35,6 @@ export function pluginDataDir(home: string, pluginName: string): string {
 export async function ensurePluginDataDir(home: string, pluginName: string): Promise<string> {
   const directory = pluginDataDir(home, pluginName);
   await mkdir(directory, { recursive: true });
+  if (!(await lstat(directory)).isDirectory()) throw new Error("Expected a plugin data directory.");
   return directory;
 }

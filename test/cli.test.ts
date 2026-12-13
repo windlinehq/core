@@ -496,3 +496,29 @@ test("prints help to stdout and usage errors to stderr", async () => {
     expect(await runReadOnly(["--help"], home, { home: join(home, "missing") })).toEqual(help);
   });
 });
+
+test.each(["config.toml", "data", "data/core.sqlite", "data/ready"])(
+  "plugin run refuses a symlink at %s before importing the target plugin", async (relativePath) => {
+    await withTempHome(async (home) => {
+      await ensureHome(home);
+      const plugin = await writePlugin(home, "ready", {}, `
+        import { writeFile } from "node:fs/promises";
+        await writeFile(new URL("./imported", import.meta.url), "");
+        export default { init() {}, run() {} };
+      `);
+      const target = join(home, "target");
+      const path = join(home, relativePath);
+      const dir = relativePath === "data" || relativePath === "data/ready";
+      if (dir) await mkdir(target);
+      else await writeFile(target, "");
+      await rm(path, { force: true, recursive: true });
+      await symlink(target, path, dir ? "dir" : "file");
+      const result = await invokeCli(["plugin", "run", "ready"], { home });
+      expect(result.code).toBe(1);
+      expect(result.err.join(" ")).toMatch(/regular file|directory/);
+      expect(existsSync(join(plugin, "imported"))).toBe(false);
+      if (dir) expect(await readdir(target)).toEqual([]);
+      else expect(await readFile(target, "utf8")).toBe("");
+    });
+  },
+);

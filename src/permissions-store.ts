@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
   AuthAttachment,
@@ -171,6 +171,11 @@ function splitPermissionRows(rows: readonly RawPermissionRow[]): { allow: string
 export function openPermissionsStore(home: string): PermissionsStore {
   const dbPath = coreDbPath(home);
   mkdirSync(dirname(dbPath), { recursive: true });
+  if (!lstatSync(dirname(dbPath)).isDirectory()) throw new Error("Expected data/ to be a directory.");
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    const file = lstatSync(dbPath + suffix, { throwIfNoEntry: false });
+    if (file && !file.isFile()) throw new Error(`Expected a regular file at ${dbPath + suffix}.`);
+  }
 
   const db = new Database(dbPath, { create: true });
   db.exec("PRAGMA foreign_keys = ON;");
