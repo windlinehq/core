@@ -44,7 +44,7 @@ The context passed to `init` contains:
 - `log(message)`
 - `scope(ref)` for single-provider scopes
 - `scopes` (`providers(ref)`, `call(ref, providerName, method, ...args)`, `as(suffix)`)
-- `permissions` (`check(...)` plus permission-gated admin helpers for users, groups, principals, auth attachments, grants, and denies)
+- `permissions` (`check(...)`, `checkBoth(...)`, plus permission-gated admin helpers for users, groups, principals, auth attachments, grants, and denies)
 - `tokens` (`mint(...)`, `verify(...)`, `revoke(...)`, `signDelegation(...)`, `verifyDelegation(...)`, `revokeDelegation(...)`)
 - `emit(ref, event, data, run?, options?)`
 
@@ -152,7 +152,20 @@ Core stamps every scope call with a frozen null-prototype `CallInfo` object
 plugin has started and provides that exact ref. Providers may declare JSON
 Schema 2020-12 event schemas in `PluginDefinition.eventSchemas` (keyed by
 `"<scopeRef>:<eventName>"` for scopes they provide) or pass `{ schema }` in
-`options`.
+`options`. Providers may also declare per-event editable field lists in
+`PluginDefinition.editableFields` (using the same `"<scopeRef>:<eventName>"`
+keys) or override them per emit with `{ editableFields }` in `options`.
+
+Each `editableFields` entry is an array of RFC 6901 JSON Pointers (`""` for the
+whole payload, or strings starting with `"/"`, using `~0` for `~` and `~1` for
+`/`). Malformed pointers or escapes are rejected at declaration or emit time.
+A listed pointer allows edits to that field and any nested field beneath it;
+arrays are diffed as whole values, so listing an array pointer allows replacing
+that array. Omitting `editableFields` allows editing any non-authority field,
+while an explicit empty list (`[]`) rejects every edit. Lists that include
+authority fields, `""`, or `"/authority"` are accepted at declaration time, but
+the authority fields (`caller`, `ownerUserId`, `delegation` at the root and
+inside a root `authority` object) remain locked.
 
 `PluginDefinition.hooks` maps declared own keys to objects with optional own
 `edit`, `check`, `pre`, and `end` functions. A hook cannot declare both `pre`
@@ -169,10 +182,11 @@ and before `init`.
 2. Core computes a structural diff of each draft against the original snapshot.
    No-op writes count as no change. Disjoint effective changes merge cleanly.
    Core rejects overlapping changes to the same path, ancestor and descendant
-   paths, concurrent edits to the same array (arrays are atomic), and any
-   mutation of the authority fields `caller`, `ownerUserId`, or `delegation`
-   (at the payload root, beneath root authority fields, or under a root
-   `authority` object).
+   paths, concurrent edits to the same array (arrays are atomic), edits to
+   paths outside `editableFields` (both per draft and again on the final merged
+   value), and any mutation of the authority fields `caller`, `ownerUserId`, or
+   `delegation` (at the payload root, beneath root authority fields, or under a
+   root `authority` object).
 3. If an event schema is declared, core validates the merged payload against
    that JSON Schema 2020-12 schema.
 4. Core makes a defensive copy and deeply freezes the approved payload, then
@@ -223,6 +237,16 @@ directory.
   when checking a delegation received through a scope call. Host permission
   checks require an explicit caller for delegations. Delegated admin operations
   require the named plugin's context.
+- Two-user intersection checks use `context.permissions.checkBoth({ permissions, first, second })`
+  (also available on `core.permissions`). `permissions` must be a non-empty
+  array of valid permission nodes, and `first` and `second` use the same
+  credential fields as `check` without `permission`. Both subjects must hold
+  every listed node under the same single-user rules (deny lists, group grants,
+  caller restrictions, and single-hop delegation subsets). Failed credentials
+  return `{ allowed: false, reason }` instead of throwing; permission denials
+  also include `deniedUserId` and `deniedPermission`. Triggers should call
+  `checkBoth` at trigger creation and again at fire time with the session write
+  node plus the action's permission nodes.
 
 ## Lifecycle and built-in events
 

@@ -49,7 +49,7 @@ and the core permissions SQLite database in the Windline data directory.
 - [x] Build the event bus with frozen envelopes routed by scope ref and event name.
 - [x] Restrict scope event emission to started providers of that exact ref.
 - [x] Split the pre stage into concurrent `edit` and `check` hooks with no plugin ordering, keeping `run` and `end` stages.
-- [x] Give each `edit` hook an isolated `structuredClone` draft, compute structural diffs against the original snapshot, ignore no-op writes, merge disjoint edits, and reject same-path, ancestor/descendant, atomic-array, and authority-field (`caller`, `ownerUserId`, `delegation`) mutations.
+- [x] Give each `edit` hook an isolated `structuredClone` draft, compute structural diffs against the original snapshot, ignore no-op writes, merge disjoint edits, and reject same-path, ancestor/descendant, atomic-array, non-editable-field (`editableFields` JSON Pointer lists on plugin definitions or per-emit options), and authority-field (`caller`, `ownerUserId`, `delegation`) mutations.
 - [x] Validate merged event payloads against declared JSON Schema 2020-12 schemas (`PluginDefinition.eventSchemas` or per-emit `options.schema`).
 - [x] Defensively copy and deep-freeze the approved payload before running concurrent `check` hooks and `run`.
 - [x] Fail closed when a `check` hook returns cancel, throws, or exceeds the configurable `checkTimeoutMs` (default 30 seconds).
@@ -78,7 +78,7 @@ and the core permissions SQLite database in the Windline data directory.
 - [x] Mint, verify, and manually revoke SHA-256 hashed opaque login tokens with configurable default and maximum TTLs and no refresh tokens.
 - [x] Mint and persist `root`'s long-lived CLI token (`data/root-cli.token`, mode `0o600`) and pass it directly in `windline plugin run`.
 - [x] Sign and verify Ed25519 delegations (`data/core-delegation.key`, mode `0o600`) requiring a valid user token to sign, checking signature, expiry, revocation, and delegated plugin/caller match.
-- [x] Expose `context.permissions` and `context.tokens` with cross-plugin checks considering both the verified user and the calling plugin principal.
+- [x] Expose `context.permissions` and `context.tokens` with cross-plugin checks considering both the verified user and the calling plugin principal, plus `checkBoth` for two-user permission intersection checks.
 
 ## 9. CLI (`windline`)
 
