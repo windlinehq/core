@@ -1,0 +1,398 @@
+import type {
+  AdminActor,
+  PermissionCheckInput,
+  PermissionCheckResult,
+  PermissionsHandle,
+  TokensHandle,
+} from "@windline/sdk";
+import { errorMessage } from "./errors";
+import { assertValidPermissionNode, nodeMatches } from "./permissions-match";
+import { ROOT_USER_ID, type PermissionsStore } from "./permissions-store";
+import type { TokenManager } from "./tokens";
+
+const { create, defineProperty, freeze, keys } = Object;
+
+export const PERMISSION_NODES = freeze({
+  EDIT: "permissions.edit",
+  USERS_MANAGE: "users.manage",
+  TOKENS_MINT: "tokens.mint",
+  TOKENS_REVOKE: "tokens.revoke",
+} as const);
+
+interface HandleOptions {
+  store: PermissionsStore;
+  tokens: TokenManager;
+}
+
+interface PluginOptions extends HandleOptions {
+  pluginName: string;
+  principal: string;
+  checkActive: () => void;
+}
+
+interface HostOptions extends HandleOptions {
+  checkRunning: () => void;
+}
+
+interface ResolvedActor {
+  userId: string;
+  subset?: readonly string[];
+  callerPrincipal?: string;
+  authenticatedByToken?: boolean;
+}
+
+function bindHandle<T extends object>(methods: T, check: () => void): T {
+  const handle = create(null) as T;
+  const table = methods as Record<string, (...args: unknown[]) => unknown>;
+  for (const name of keys(table)) {
+    const method = table[name];
+    const descriptor = {
+      __proto__: null,
+      enumerable: true,
+      value: (...args: unknown[]) => {
+        check();
+        return method(...args);
+      },
+    };
+    defineProperty(handle, name, descriptor);
+  }
+  return freeze(handle);
+}
+
+function createAuthorization(
+  { store, tokens }: HandleOptions,
+  plugin?: Pick<PluginOptions, "pluginName" | "principal">,
+) {
+  const pluginName = plugin?.pluginName;
+  const principal = plugin?.principal;
+
+  function resolveActor(actor?: AdminActor): ResolvedActor {
+    if (actor === undefined) {
+      if (principal === undefined) return { userId: ROOT_USER_ID };
+
+      const userId = store.resolvePrincipal(principal);
+      if (userId === null) {
+        throw new Error(
+          `Permission denied. Plugin ${JSON.stringify(pluginName)} is not attached to a user and no actor credentials were provided.`,
+        );
+      }
+      return { userId };
+    }
+
+    const token = actor?.token;
+    const delegation = actor?.delegation;
+    if ((token === undefined) === (delegation === undefined)) {
+      throw new Error("Actor credentials require exactly one of token or delegation.");
+    }
+    if (token !== undefined) {
+      return { userId: tokens.verify(token).userId, authenticatedByToken: true };
+    }
+
+    const verified = tokens.verifyDelegation(
+      delegation!,
+      pluginName === undefined ? {} : { expectedPlugin: pluginName },
+    );
+    return { userId: verified.userId, subset: verified.permissions, callerPrincipal: principal };
+  }
+
+  function checkCallerRestriction(caller: string | undefined, node: string): string | null {
+    if (!caller) return null;
+
+    const attachedUsers = new Set([store.resolvePrincipal(caller)]);
+    if (caller.startsWith("plugin:")) {
+      const separator = caller.indexOf(":", "plugin:".length);
+      if (separator !== -1) {
+        attachedUsers.add(store.resolvePrincipal(caller.slice(0, separator)));
+      }
+    }
+
+    for (const userId of attachedUsers) {
+      if (userId !== null && !store.hasPermission(userId, node)) {
+        return "Denied by calling plugin permissions.";
+      }
+    }
+    return null;
+  }
+
+  function actorHolds(actor: ResolvedActor, node: string): boolean {
+    assertValidPermissionNode(node);
+    return (
+      (actor.subset === undefined || actor.subset.some((pattern) => nodeMatches(pattern, node))) &&
+      store.hasPermission(actor.userId, node) &&
+      checkCallerRestriction(actor.callerPrincipal, node) === null
+    );
+  }
+
+  function requireActorPermission(actor: ResolvedActor, node: string, action: string): void {
+    if (!actorHolds(actor, node)) {
+      throw new Error(`Permission denied for ${action}: missing ${JSON.stringify(node)}.`);
+    }
+  }
+
+  function check(input: PermissionCheckInput): PermissionCheckResult {
+    const { permission, delegation, token, principal: targetPrincipal, userId, caller } = input;
+    assertValidPermissionNode(permission);
+
+    function checkUser(targetUserId: string, targetCaller?: string): PermissionCheckResult {
+      if (!store.hasPermission(targetUserId, permission)) {
+        return freeze({ allowed: false, userId: targetUserId, reason: "Denied by user permissions." });
+      }
+      const reason = checkCallerRestriction(targetCaller, permission);
+      return reason === null
+        ? freeze({ allowed: true, userId: targetUserId })
+        : freeze({ allowed: false, userId: targetUserId, reason });
+    }
+
+    if (delegation !== undefined) {
+      const verifyOptions = caller !== undefined
+        ? { expectedCaller: caller }
+        : pluginName !== undefined ? { expectedPlugin: pluginName } : {};
+      let verified;
+      try {
+        verified = tokens.verifyDelegation(delegation, verifyOptions);
+      } catch (error) {
+        return freeze({ allowed: false, reason: errorMessage(error) });
+      }
+      if (userId !== undefined && verified.userId !== userId) {
+        return freeze({ allowed: false, reason: "Delegation user does not match requested userId." });
+      }
+      if (verified.permissions !== undefined &&
+          !verified.permissions.some((pattern) => nodeMatches(pattern, permission))) {
+        return freeze({
+          allowed: false,
+          userId: verified.userId,
+          reason: "Permission is outside the delegation subset.",
+        });
+      }
+      return checkUser(verified.userId, caller ?? principal);
+    }
+
+    if (token !== undefined) {
+      let verified;
+      try {
+        verified = tokens.verify(token);
+      } catch (error) {
+        return freeze({ allowed: false, reason: errorMessage(error) });
+      }
+      if (userId !== undefined && verified.userId !== userId) {
+        return freeze({ allowed: false, reason: "Token user does not match requested userId." });
+      }
+      return checkUser(verified.userId, caller);
+    }
+
+    if (targetPrincipal !== undefined) {
+      const attachedUserId = store.resolvePrincipal(targetPrincipal);
+      if (!attachedUserId) {
+        return freeze({ allowed: false, reason: "Principal is not attached to any user." });
+      }
+      return checkUser(attachedUserId, caller);
+    }
+
+    if (userId !== undefined) {
+      if (!store.getUser(userId)) {
+        return freeze({ allowed: false, reason: "User does not exist." });
+      }
+      return checkUser(userId, caller);
+    }
+
+    throw new Error("Permission check requires one of delegation, token, principal, or userId.");
+  }
+
+  return { resolveActor, requireActorPermission, check };
+}
+
+function createPermissionsHandle(
+  options: HandleOptions,
+  checkState: () => void,
+  plugin?: PluginOptions,
+): PermissionsHandle {
+  const { store } = options;
+  const { resolveActor, requireActorPermission, check } = createAuthorization(options, plugin);
+  const { EDIT, USERS_MANAGE } = PERMISSION_NODES;
+
+  function authorize(actor: AdminActor | undefined, node: string, action: string): ResolvedActor {
+    const resolved = resolveActor(actor);
+    requireActorPermission(resolved, node, action);
+    return resolved;
+  }
+
+  function authorizeNodeEdit(
+    actor: AdminActor | undefined,
+    node: string,
+    action: string,
+    expandsPermissions: boolean,
+  ): void {
+    assertValidPermissionNode(node);
+    const resolved = authorize(actor, EDIT, action);
+    if (expandsPermissions) requireActorPermission(resolved, node, action);
+  }
+
+  return bindHandle<PermissionsHandle>({
+    check,
+    getUser: (userId) => store.getUser(userId),
+    listUsers: () => store.listUsers(),
+    getGroup: (groupId) => store.getGroup(groupId),
+    listGroups: () => store.listGroups(),
+    getUserGroups: (userId) => store.getUserGroups(userId),
+    resolvePrincipal: (principal) => store.resolvePrincipal(principal),
+    resolveAuthAttachment: (provider, externalId) => store.resolveAuthAttachment(provider, externalId),
+    listAuthAttachments: (userId) => store.listAuthAttachments(userId),
+    getUserPermissions: (userId) => store.getUserPermissions(userId),
+    getGroupPermissions: (groupId) => store.getGroupPermissions(groupId),
+
+    createUser(userId, options) {
+      authorize(options?.actor, USERS_MANAGE, "creating a user");
+      return store.createUser(userId, options?.displayName);
+    },
+    deleteUser(userId, actor) {
+      authorize(actor, USERS_MANAGE, "deleting a user");
+      return store.deleteUser(userId);
+    },
+    attachPrincipal(principal, userId, actor) {
+      authorize(actor, USERS_MANAGE, "attaching a principal");
+      store.attachPrincipal(principal, userId);
+    },
+    detachPrincipal(principal, actor) {
+      authorize(actor, USERS_MANAGE, "detaching a principal");
+      return store.detachPrincipal(principal);
+    },
+    attachAuth(userId, provider, externalId, actor) {
+      authorize(actor, USERS_MANAGE, "attaching an auth identity");
+      return store.attachAuth(userId, provider, externalId);
+    },
+    detachAuth(provider, externalId, actor) {
+      authorize(actor, USERS_MANAGE, "detaching an auth identity");
+      return store.detachAuth(provider, externalId);
+    },
+    createGroup(groupId, options) {
+      authorize(options?.actor, EDIT, "creating a group");
+      return store.createGroup(groupId, options?.displayName);
+    },
+    deleteGroup(groupId, actor) {
+      const action = "deleting a group";
+      const resolved = authorize(actor, EDIT, action);
+      if (store.getGroup(groupId) && store.getGroupMembers(groupId).length > 0) {
+        for (const node of store.getGroupPermissions(groupId).deny) {
+          requireActorPermission(resolved, node, action);
+        }
+      }
+      return store.deleteGroup(groupId);
+    },
+    addUserToGroup(userId, groupId, actor) {
+      const action = "adding a user to a group";
+      const resolved = authorize(actor, EDIT, action);
+      if (!store.getUser(userId)) {
+        throw new Error(`User ${JSON.stringify(userId)} does not exist.`);
+      }
+      if (!store.getGroup(groupId)) {
+        throw new Error(`Group ${JSON.stringify(groupId)} does not exist.`);
+      }
+      for (const node of store.getGroupPermissions(groupId).allow) {
+        requireActorPermission(resolved, node, action);
+      }
+      store.addUserToGroup(userId, groupId);
+    },
+    removeUserFromGroup(userId, groupId, actor) {
+      const action = "removing a user from a group";
+      const resolved = authorize(actor, EDIT, action);
+      for (const node of store.getGroupPermissions(groupId).deny) {
+        requireActorPermission(resolved, node, action);
+      }
+      store.removeUserFromGroup(userId, groupId);
+    },
+    grantUserPermission(userId, node, actor) {
+      authorizeNodeEdit(actor, node, "granting a user permission", true);
+      store.grantUserPermission(userId, node);
+    },
+    revokeUserPermission(userId, node, actor) {
+      authorizeNodeEdit(actor, node, "revoking a user permission", false);
+      store.revokeUserPermission(userId, node);
+    },
+    denyUserPermission(userId, node, actor) {
+      authorizeNodeEdit(actor, node, "denying a user permission", false);
+      store.denyUserPermission(userId, node);
+    },
+    removeUserDeny(userId, node, actor) {
+      authorizeNodeEdit(actor, node, "removing a user deny", true);
+      store.removeUserDeny(userId, node);
+    },
+    grantGroupPermission(groupId, node, actor) {
+      authorizeNodeEdit(actor, node, "granting a group permission", true);
+      store.grantGroupPermission(groupId, node);
+    },
+    revokeGroupPermission(groupId, node, actor) {
+      authorizeNodeEdit(actor, node, "revoking a group permission", false);
+      store.revokeGroupPermission(groupId, node);
+    },
+    denyGroupPermission(groupId, node, actor) {
+      authorizeNodeEdit(actor, node, "denying a group permission", false);
+      store.denyGroupPermission(groupId, node);
+    },
+    removeGroupDeny(groupId, node, actor) {
+      authorizeNodeEdit(actor, node, "removing a group deny", true);
+      store.removeGroupDeny(groupId, node);
+    },
+  }, checkState);
+}
+
+function createTokensHandle(
+  options: HandleOptions,
+  checkState: () => void,
+  plugin?: PluginOptions,
+): TokensHandle {
+  const { tokens } = options;
+  const { resolveActor, requireActorPermission } = createAuthorization(options, plugin);
+  const { TOKENS_MINT, TOKENS_REVOKE } = PERMISSION_NODES;
+  const pluginName = plugin?.pluginName;
+
+  return bindHandle<TokensHandle>({
+    mint(input) {
+      requireActorPermission(resolveActor(input.actor), TOKENS_MINT, "minting a token");
+      return tokens.mint({ userId: input.userId, ttlMs: input.ttlMs, label: input.label });
+    },
+    verify: (token) => tokens.verify(token),
+    revoke(tokenOrId, actor) {
+      const resolved = resolveActor(actor);
+      if (resolved.authenticatedByToken && tokens.findTokenOwner(tokenOrId)?.userId === resolved.userId) {
+        return tokens.revoke(tokenOrId);
+      }
+      requireActorPermission(resolved, TOKENS_REVOKE, "revoking a token");
+      return tokens.revoke(tokenOrId);
+    },
+    signDelegation: (input) => tokens.signDelegation(input),
+    verifyDelegation(delegation, options) {
+      if (pluginName !== undefined && options?.requireCallerMatch) {
+        return tokens.verifyDelegation(delegation, {
+          ...options,
+          expectedPlugin: options.expectedPlugin ?? pluginName,
+        });
+      }
+      return tokens.verifyDelegation(delegation, options);
+    },
+    revokeDelegation(delegationOrId, actor) {
+      const inspected = tokens.inspectDelegationUnverifiedOwner(delegationOrId);
+      const delegationId = inspected?.delegationId ?? delegationOrId;
+      const resolved = resolveActor(actor);
+      if (!(resolved.authenticatedByToken && inspected?.userId === resolved.userId)) {
+        requireActorPermission(resolved, TOKENS_REVOKE, "revoking a delegation");
+      }
+      return tokens.revokeDelegation(delegationId, inspected?.userId ?? resolved.userId);
+    },
+  }, checkState);
+}
+
+export function createPluginPermissionsHandle(options: PluginOptions): PermissionsHandle {
+  return createPermissionsHandle(options, options.checkActive, options);
+}
+
+export function createPluginTokensHandle(options: PluginOptions): TokensHandle {
+  return createTokensHandle(options, options.checkActive, options);
+}
+
+export function createHostPermissionsHandle(options: HostOptions): PermissionsHandle {
+  return createPermissionsHandle(options, options.checkRunning);
+}
+
+export function createHostTokensHandle(options: HostOptions): TokensHandle {
+  return createTokensHandle(options, options.checkRunning);
+}
