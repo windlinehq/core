@@ -77,3 +77,27 @@ export type {
   ToolResultPart,
   UserId,
 } from "./shared.js";
+
+export {
+  SECRET_PERMISSION_OPERATIONS,
+  agentPermissions,
+  assertValidPermissionNode,
+  authPermissions,
+  contextPermissions,
+  corePermissions,
+  decodePermissionSegment,
+  decodeUserIdSegment,
+  encodePermissionSegment,
+  encodeUserIdSegment,
+  inferencePermissions,
+  isValidPermissionNode,
+  mintTokenPermissionNode,
+  permissions,
+  secretPermissions,
+  toolsPermissions,
+  triggersPermissions,
+} from "./permissions.js";
+export type {
+  SecretPermissionOperation,
+  SecretPermissionScope,
+} from "./permissions.js";
