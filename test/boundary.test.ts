@@ -1,14 +1,11 @@
 import { expect, test } from "bun:test";
-import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startCore } from "@windline/core";
 import { scopes } from "@windline/sdk";
 import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
-const permissionName = /permission|authoriz|grant|deny|deni|approv/i;
-
-test("manifest permissions are stored without making permission decisions", async () => {
+test("manifest permissions are stored without auto-granting them to the plugin principal", async () => {
   await withTempHome(async (home) => {
     const permissions = ["example.unlisted.*", "an opaque permission label"];
     await writePlugin(home, "provider", { provides: ["example@1"] }, `
@@ -29,22 +26,23 @@ test("manifest permissions are stored without making permission decisions", asyn
     expect(core.plugins.find(({ manifest }) => manifest.name === "consumer")?.manifest.permissions).toEqual(permissions);
     const { context, result } = await loadPlugin(consumer);
     expect(result).toBe("provider result");
-    for (const api of [core, context, context.scope("example@1")]) {
-      expect(Object.getOwnPropertyNames(api).filter((name) => permissionName.test(name))).toEqual([]);
-    }
+    expect(context.permissions.check({ principal: "plugin:consumer", permission: "example.unlisted.read" })).toEqual({
+      allowed: false,
+      reason: "Principal is not attached to any user.",
+    });
+    expect(Object.isFrozen(context.permissions)).toBe(true);
+    expect(Object.isFrozen(context.tokens)).toBe(true);
+    expect(Object.isFrozen(context.scopes)).toBe(true);
     await core.stop();
   });
 });
 
-test("core modules export no permission checks", async () => {
+test("core exposes permissions and tokens while keeping iam out of the SDK scope catalog", async () => {
   const source = new URL("../src/", import.meta.url);
-  // Check export names so manifest fields, local code, and comments do not count as an API.
-  for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile() && /\.[cm]?[jt]s$/.test(entry.name)) {
-      const module = await import(pathToFileURL(join(entry.parentPath, entry.name)).href);
-      expect(Object.keys(module).filter((name) => permissionName.test(name))).toEqual([]);
-    }
-  }
+  expect(scopes.some(({ name }) => name === "iam")).toBe(false);
+  const indexModule = await import(pathToFileURL(join(source.pathname, "index.ts")).href);
+  expect(Object.keys(indexModule)).toContain("PERMISSION_NODES");
+  expect(Object.keys(indexModule)).toContain("ROOT_USER_ID");
 });
 
 test("iam receives stamped callers and its results and errors pass through", async () => {

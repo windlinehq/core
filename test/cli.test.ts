@@ -25,7 +25,6 @@ const configText = [
   '["slash/name"]',
   'label = "slash"',
 ].join("\r\n");
-const schemaNotice = "Config schema validation is unavailable.";
 const manifestError = 'Plugin folder "invalid", field "name". Must match the plugin folder name.';
 
 async function withCliHome(run: (home: string, pluginDir: string) => Promise<void>): Promise<void> {
@@ -353,10 +352,10 @@ test("treats plugin arguments as names and safely prints unusual folder names", 
   });
 });
 
-test("validates TOML and reports that schema validation is unavailable", async () => {
+test("validates TOML and declared plugin config schemas", async () => {
   await withCliHome(async (home) => {
     expect(await runReadOnly(["config", "validate"], home)).toEqual({
-      code: 0, out: [`ok. ${schemaNotice}`], err: [],
+      code: 0, out: ["ok."], err: [],
     });
   });
 });
@@ -373,7 +372,7 @@ test.each([
     }, (error: Error) => error.message);
     expect(coreError).toContain(message);
     expect(await runReadOnly(["config", "validate"], home)).toEqual({
-      code: 1, out: [], err: [coreError, schemaNotice],
+      code: 1, out: [], err: [coreError],
     });
     expect(await runReadOnly(["config", "show"], home)).toEqual({ code: 0, out: [contents], err: [] });
   });

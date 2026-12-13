@@ -252,13 +252,13 @@ test("a PR wake-up reaches inference and safety cancels the exec tool", async ()
     const agent = await writePlugin(home, "agent", {
       provides: ["agent@1"], require: ["inference@1", "computer@1"],
     }, `
-      let emit, computer, inference;
+      let emit, computer, scopes;
       export const calls = [];
       export default {
         init(context) {
           emit = context.emit;
           computer = context.scope("computer@1");
-          inference = context.scope("inference@1");
+          scopes = context.scopes;
         },
         scopes: { "agent@1": {
           createSession({ caller }, project) {
@@ -267,7 +267,8 @@ test("a PR wake-up reaches inference and safety cancels the exec tool", async ()
           },
           sendMessage({ caller }, message) {
             calls.push({ method: "sendMessage", caller, message });
-            return inference.call("startRun", message);
+            const provider = scopes.providers("inference@1")[0];
+            return scopes.call("inference@1", provider, "startRun", message);
           },
           runTool({ caller }, tool) {
             calls.push({ method: "runTool", caller, tool });

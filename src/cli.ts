@@ -1,12 +1,14 @@
 import { lstat, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { findConfigSlice, readConfig } from "./config";
+import { configSlice, findConfigSlice, readConfig } from "./config";
 import { editConfig } from "./config-edit";
+import { startCore } from "./core";
 import { errorMessage, terminalLine } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { installPlugin, parsePluginSource } from "./plugin-install";
 import { formatGitProgress } from "./git-progress";
+import { validateJsonSchema } from "./schema";
 import { withProgress } from "./spinner";
 import { createUi } from "./ui";
 import type { Ui } from "./ui";
@@ -20,9 +22,9 @@ const usage = `Usage
   windline config unset <plugin> <key>
   windline plugin list
   windline plugin install <source>
+  windline plugin run <plugin> [args...]
   windline schema [plugin]
   windline --help`;
-const schemaNotice = "Config schema validation is unavailable.";
 
 function styledUsage(ui: Ui): string {
   if (!ui.color) return usage;
@@ -62,7 +64,8 @@ export async function runCli(
     (second === "set" && count === 5) || (second === "unset" && count === 4)
   );
   const install = command === "plugin" && second === "install" && third !== undefined && count === 3;
-  const valid = (command === "home" && count === 1) || validate || edit || install ||
+  const pluginRun = command === "plugin" && second === "run" && third !== undefined && count >= 3;
+  const valid = (command === "home" && count === 1) || validate || edit || install || pluginRun ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
     (command === "plugin" && second === "list" && count === 2) ||
@@ -101,8 +104,24 @@ export async function runCli(
       }
       if (!(await lstat(path)).isFile()) throw new Error("Expected config.toml to be a regular file.");
       if (validate) {
-        await readConfig(home);
-        io.out(ui.color ? `${ui.pc.green("ok.")} ${schemaNotice}` : `ok. ${schemaNotice}`);
+        const parsed = await readConfig(home);
+        const pluginsDir = join(home, "plugins");
+        const pluginsStat = await lstat(pluginsDir).catch(() => undefined);
+        if (pluginsStat?.isDirectory()) {
+          const folders = await listPluginFolders(home);
+          for (const folder of folders) {
+            const plugin = await readPluginManifest(home, folder).catch(() => undefined);
+            if (!plugin?.manifest.config) continue;
+            const slice = configSlice(parsed, plugin.manifest.name);
+            const result = validateJsonSchema(plugin.manifest.config, slice);
+            if (!result.valid) {
+              throw new Error(
+                `Invalid config for plugin ${JSON.stringify(plugin.manifest.name)}. ${result.message ?? "Validation failed."}`,
+              );
+            }
+          }
+        }
+        io.out(ui.color ? ui.pc.green("ok.") : "ok.");
       } else if (third === undefined) {
         io.out(await readFile(path, "utf8"));
       } else {
@@ -114,6 +133,14 @@ export async function runCli(
     }
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
+    if (pluginRun) {
+      const core = await startCore({ home, log: (line) => io.err(line) });
+      try {
+        return await core.runPlugin(third, args.slice(3));
+      } finally {
+        await core.stop();
+      }
+    }
     if (repo !== undefined) {
       const repoName = basename(repo).replace(/\.git$/, "");
       const name = await withProgress(ui, `Installing ${repoName}`, (update) => installPlugin(home, repo, {
@@ -155,7 +182,6 @@ export async function runCli(
     const message = errorMessage(error);
     const displayMessage = install || edit ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
-    if (validate) io.err(ui.color ? ui.pc.red(schemaNotice) : schemaNotice);
     return 1;
   }
 }

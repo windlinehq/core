@@ -5,6 +5,11 @@ import { pluginDataDir } from "./home";
 
 const scopeRefPattern = /^[a-z][a-z0-9-]*@[1-9][0-9]*$/;
 export const pluginStagingPrefix = ".install-";
+export const CORE_LIFECYCLE_HOOKS: ReadonlySet<string> = new Set([
+  "core:PluginKIA",
+  "core:PluginMIA",
+  "core:PluginUnloaded",
+]);
 
 function isInside(directory: string, path: string): boolean {
   const fromDirectory = relative(directory, path);
@@ -96,6 +101,7 @@ async function readManifest(home: string, folder: string, matchFolderName: boole
 
   const hooks = list("hooks", fields.hooks);
   for (const key of hooks) {
+    if (CORE_LIFECYCLE_HOOKS.has(key)) continue;
     const separator = key.indexOf(":");
     if (separator < 0 || separator === key.length - 1 || !scopeRefPattern.test(key.slice(0, separator))) {
       invalid("hooks", `Invalid hook key ${JSON.stringify(key)}. Expected a key like example@1:ExampleEvent.`);

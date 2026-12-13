@@ -22,6 +22,7 @@ const usage = [
   "  windline config unset <plugin> <key>",
   "  windline plugin list",
   "  windline plugin install <source>",
+  "  windline plugin run <plugin> [args...]",
   "  windline schema [plugin]",
   "  windline --help",
 ].join("\n");
@@ -132,7 +133,7 @@ test("all commands keep today's text with an injected non-TTY UI", async () => {
       [["config", "path"], 0, [join(home, "config.toml")], []],
       [["config", "show"], 0, ['[ready]\nlabel = "fixture"\n'], []],
       [["config", "show", "ready"], 0, [JSON.stringify({ label: "fixture" }, null, 2)], []],
-      [["config", "validate"], 0, ["ok. Config schema validation is unavailable."], []],
+      [["config", "validate"], 0, ["ok."], []],
       [["plugin", "list"], 0, [
         '"invalid" rejected. Plugin folder "invalid", field "name". Must match the plugin folder name.',
         '"ready" ok',
