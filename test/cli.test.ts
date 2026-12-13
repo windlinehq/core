@@ -532,3 +532,26 @@ test("config validate refuses a linked plugin directory instead of skipping all 
     });
   });
 });
+
+test("plugin run treats names and arguments literally and escapes plugin errors", async () => {
+  await withTempHome(async (home) => {
+    const directory = await writePlugin(home, "runner", {}, `
+      export const calls = [];
+      export default {
+        init() {},
+        run({ args }) {
+          calls.push(args);
+          if (args.length === 0) throw new Error("failed\\nline\\u001b[0m");
+          return 7;
+        },
+      };
+    `);
+    const run = (...args: string[]) => invokeCli(["plugin", "run", ...args], { home });
+    expect((await run("../runner")).code).toBe(1);
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+    const args = ["two words", "$value", "a|b", "--help"];
+    expect(await run("runner", ...args)).toEqual({ code: 7, out: [], err: [] });
+    expect(await run("runner")).toEqual({ code: 1, out: [], err: ["failed\\u{a}line\\u{1b}[0m"] });
+    expect((await loadPlugin(directory)).calls).toEqual([args, []]);
+  });
+});

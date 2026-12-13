@@ -137,7 +137,7 @@ export async function runCli(
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
     if (pluginRun) {
-      const core = await startCore({ home, log: (line) => io.err(line) });
+      const core = await startCore({ home, log: (line) => io.err(terminalLine(line)) });
       try {
         return await core.runPlugin(third, args.slice(3));
       } finally {
@@ -183,7 +183,7 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = errorMessage(error);
-    const displayMessage = install || edit ? terminalLine(message) : message;
+    const displayMessage = install || edit || pluginRun ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
     return 1;
   }
