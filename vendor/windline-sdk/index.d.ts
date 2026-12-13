@@ -39,6 +39,7 @@ export interface EventEnvelope<Data = unknown, Scope extends EventScopeRef = Eve
 
 export interface EmitOptions {
   readonly schema?: JsonSchema;
+  readonly editableFields?: readonly string[];
 }
 
 export interface EventCancel {
@@ -272,4 +273,5 @@ export interface PluginDefinition {
   scopes?: Partial<Record<ScopeRef, ScopeImplementation>>;
   hooks?: Record<string, EventHooks>;
   eventSchemas?: Record<string, JsonSchema>;
+  editableFields?: Record<string, readonly string[]>;
 }

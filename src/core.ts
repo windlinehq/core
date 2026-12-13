@@ -10,7 +10,7 @@ import type {
 } from "@windline/sdk";
 import { configSlice, copyConfigRecord, readConfig } from "./config";
 import { errorMessage } from "./errors";
-import { createEventBus, readEventHooks, readEventSchemas } from "./events";
+import { createEventBus, readEditableFields, readEventHooks, readEventSchemas } from "./events";
 import { ensureHome, ensurePluginDataDir, resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import {
@@ -249,6 +249,7 @@ export async function startCore(options: StartCoreOptions = {}) {
     const logPrefix = `plugin ${singleLine(name)}: `;
     let inactive: string | undefined;
     let eventSchemaKeys: string[] = [];
+    let editableFieldKeys: string[] = [];
     function checkActive() {
       checkRunning();
       if (inactive !== undefined) throw new NativeError(inactive);
@@ -256,7 +257,7 @@ export async function startCore(options: StartCoreOptions = {}) {
     const emitter = events.bindEmitter(principal, manifest.provides, checkActive);
     function deactivate(message: string) {
       inactive = message;
-      emitter.unregister(manifest.hooks, eventSchemaKeys);
+      emitter.unregister(manifest.hooks, eventSchemaKeys, editableFieldKeys);
     }
     try {
       const { default: definition } = await import(pathToFileURL(entryPath).href) as { default?: PluginDefinition };
@@ -267,6 +268,8 @@ export async function startCore(options: StartCoreOptions = {}) {
       const hooks = readEventHooks(manifest.hooks, definition);
       const eventSchemas = readEventSchemas(manifest.provides, definition);
       eventSchemaKeys = eventSchemas.map(({ key }) => key);
+      const editableFields = readEditableFields(manifest.provides, definition);
+      editableFieldKeys = editableFields.map(({ key }) => key);
       const unload = readOptionalMethod(definition, "unload");
       const run = readOptionalMethod(definition, "run");
       const dependencies = new Set([...manifest.require, ...manifest.want]);
@@ -317,7 +320,7 @@ export async function startCore(options: StartCoreOptions = {}) {
       };
       await definition.init(context);
       registry.register(name, implementations, dependencies);
-      emitter.start(hooks, eventSchemas);
+      emitter.start(hooks, eventSchemas, editableFields);
       started.set(name, {
         manifest,
         dataDir,

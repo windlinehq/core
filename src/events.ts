@@ -2,7 +2,13 @@ import type {
   EmitOptions, EmitResult, EventCancel, EventEnd, EventEnvelope, EventHookError, EventHooks, JsonSchema,
   PluginContext, PluginLifecycleEvent, ScopeRef,
 } from "@windline/sdk";
-import { deepFreeze, mergeDrafts, type EditorDraft } from "./event-patch";
+import {
+  compileEditableFields,
+  deepFreeze,
+  mergeDrafts,
+  type CompiledEditableFields,
+  type EditorDraft,
+} from "./event-patch";
 import { compileJsonSchema, type CompiledJsonSchema } from "./schema";
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 30_000;
@@ -43,6 +49,11 @@ export type RegisteredHook = Hook & { by: string };
 export interface EventSchemaEntry {
   readonly key: string;
   readonly validate: CompiledJsonSchema;
+}
+
+export interface EditableFieldsEntry {
+  readonly key: string;
+  readonly allowed: CompiledEditableFields;
 }
 
 export interface EventBusOptions {
@@ -137,6 +148,36 @@ export function readEventSchemas(provides: ScopeRef[], definition: object): Even
     const schema = ownValue(eventSchemas, key);
     const validate = compileJsonSchema(schema as JsonSchema);
     append(compiled, objectFreeze({ __proto__: null, key, validate }));
+  }
+  return compiled;
+}
+
+export function readEditableFields(provides: ScopeRef[], definition: object): EditableFieldsEntry[] {
+  const editableFields = ownValue(definition, "editableFields");
+  if (editableFields === undefined) return [];
+  if (!isObject(editableFields)) throw new NativeError("The editableFields field must be an object.");
+
+  const allowedScopes = objectCreate(null) as Record<string, true | undefined>;
+  for (let i = 0; i < provides.length; i++) allowedScopes[provides[i]] = true;
+
+  const compiled: EditableFieldsEntry[] = [];
+  const actual = reflectOwnKeys(editableFields);
+  for (let i = 0; i < actual.length; i++) {
+    const key = actual[i];
+    if (typeof key !== "string") {
+      throw new NativeError("Unexpected editableFields symbol.");
+    }
+    const separator = reflectApply(stringIndexOf, key, [":"]);
+    const scopeRef = separator > 0 ? reflectApply(stringSlice, key, [0, separator]) : "";
+    const eventName = separator > 0 ? reflectApply(stringSlice, key, [separator + 1]) : "";
+    if (separator <= 0 || eventName.length === 0 || !allowedScopes[scopeRef]) {
+      throw new NativeError(
+        `Unexpected editableFields entry ${jsonStringify(key)}. Expected "<scopeRef>:<eventName>" for a provided scope.`,
+      );
+    }
+    const rawList = ownValue(editableFields, key);
+    const allowed = compileEditableFields(rawList);
+    append(compiled, objectFreeze({ __proto__: null, key, allowed }));
   }
   return compiled;
 }
@@ -243,6 +284,7 @@ export function createEventBus(options?: EventBusOptions) {
 
   const entries = objectCreate(null) as Record<string, RegisteredHook[] | undefined>;
   const schemas = objectCreate(null) as Record<string, CompiledJsonSchema | undefined>;
+  const editableFieldsMap = objectCreate(null) as Record<string, CompiledEditableFields | undefined>;
 
   function bindEmitter(principal: string, provides: ScopeRef[], checkActive: () => void) {
     const refs = objectCreate(null) as Partial<Record<ScopeRef, true>>;
@@ -264,11 +306,16 @@ export function createEventBus(options?: EventBusOptions) {
       if (run !== undefined && typeof run !== "function") throw new NativeTypeError("Event run must be a function.");
 
       let perEmitValidator: CompiledJsonSchema | undefined;
+      let perEmitEditableFields: CompiledEditableFields | undefined;
       if (emitOptions !== undefined) {
         if (!isObject(emitOptions)) throw new NativeTypeError("Event emit options must be an object.");
         const rawSchema = ownValue(emitOptions, "schema");
         if (rawSchema !== undefined) {
           perEmitValidator = compileJsonSchema(rawSchema as JsonSchema);
+        }
+        const rawEditableFields = ownValue(emitOptions, "editableFields");
+        if (rawEditableFields !== undefined) {
+          perEmitEditableFields = compileEditableFields(rawEditableFields);
         }
       }
 
@@ -276,6 +323,7 @@ export function createEventBus(options?: EventBusOptions) {
       const hooks = entries[key] ?? [];
       const hookCount = hooks.length;
       const schemaValidator = perEmitValidator ?? schemas[`${principal}::${key}`];
+      const allowedEditableFields = perEmitEditableFields ?? editableFieldsMap[`${principal}::${key}`];
 
       let hasEdit = false;
       let hasCheck = false;
@@ -312,7 +360,10 @@ export function createEventBus(options?: EventBusOptions) {
 
           if (cancels.length === 0) {
             try {
-              const merged = mergeDrafts(originalSnapshot, drafts);
+              const mergeOptions = allowedEditableFields !== undefined
+                ? { compiledEditableFields: allowedEditableFields }
+                : undefined;
+              const merged = mergeDrafts(originalSnapshot, drafts, mergeOptions);
               if (!merged.ok) {
                 append(cancels, objectFreeze({ __proto__: null, by: merged.by, reason: merged.reason }));
               } else {
@@ -389,7 +440,7 @@ export function createEventBus(options?: EventBusOptions) {
 
     return {
       emit,
-      start(hooks: Hook[], eventSchemas?: EventSchemaEntry[]) {
+      start(hooks: Hook[], eventSchemas?: EventSchemaEntry[], editableFields?: EditableFieldsEntry[]) {
         for (let i = 0; i < hooks.length; i++) {
           const hook = hooks[i];
           const registered = entries[hook.key] ??= [];
@@ -401,9 +452,15 @@ export function createEventBus(options?: EventBusOptions) {
             schemas[`${principal}::${entry.key}`] = entry.validate;
           }
         }
+        if (editableFields) {
+          for (let i = 0; i < editableFields.length; i++) {
+            const entry = editableFields[i];
+            editableFieldsMap[`${principal}::${entry.key}`] = entry.allowed;
+          }
+        }
         started = true;
       },
-      unregister(keys: string[], eventSchemaKeys?: string[]) {
+      unregister(keys: string[], eventSchemaKeys?: string[], editableFieldKeys?: string[]) {
         for (let i = 0; i < keys.length; i++) {
           const key = keys[i];
           const registered = entries[key] ?? [];
@@ -418,6 +475,11 @@ export function createEventBus(options?: EventBusOptions) {
         if (eventSchemaKeys) {
           for (let i = 0; i < eventSchemaKeys.length; i++) {
             delete schemas[`${principal}::${eventSchemaKeys[i]}`];
+          }
+        }
+        if (editableFieldKeys) {
+          for (let i = 0; i < editableFieldKeys.length; i++) {
+            delete editableFieldsMap[`${principal}::${editableFieldKeys[i]}`];
           }
         }
       },

@@ -15,6 +15,8 @@ const arrayJoin = Array.prototype.join;
 const reflectApply = Reflect.apply;
 const clone = structuredClone;
 const stringify = JSON.stringify;
+const NativeError = Error;
+const NativeTypeError = TypeError;
 const NativeWeakSet = WeakSet;
 const weakSetHas = WeakSet.prototype.has;
 const weakSetAdd = WeakSet.prototype.add;
@@ -61,7 +63,102 @@ export type MergeResult =
   | { readonly ok: true; readonly value: unknown; readonly changed: boolean }
   | { readonly ok: false; readonly by: string; readonly reason: string };
 
+export type CompiledEditableFields = readonly (readonly string[])[];
+
+export interface MergeDraftsOptions {
+  readonly editableFields?: readonly string[];
+  readonly compiledEditableFields?: CompiledEditableFields;
+}
+
 export const AUTHORITY_FIELDS = objectFreeze(["caller", "ownerUserId", "delegation"] as const);
+
+export function parseJsonPointer(pointer: string): readonly string[] {
+  if (typeof pointer !== "string") {
+    throw new NativeTypeError("JSON Pointer must be a string.");
+  }
+  if (pointer.length === 0) return objectFreeze([]);
+  if (pointer[0] !== "/") {
+    throw new NativeError(`Invalid JSON Pointer ${stringify(pointer)}. Expected "" or a string starting with "/".`);
+  }
+  const segments: string[] = [];
+  let segment = "";
+  for (let i = 1; i < pointer.length; i++) {
+    const ch = pointer[i];
+    if (ch === "/") {
+      append(segments, segment);
+      segment = "";
+    } else if (ch === "~") {
+      const next = pointer[i + 1];
+      if (next === "0") {
+        segment += "~";
+        i++;
+      } else if (next === "1") {
+        segment += "/";
+        i++;
+      } else {
+        throw new NativeError(`Invalid JSON Pointer ${stringify(pointer)}. Escape "~" must be followed by "0" or "1".`);
+      }
+    } else {
+      segment += ch;
+    }
+  }
+  append(segments, segment);
+  return objectFreeze(segments);
+}
+
+export function formatJsonPointer(path: readonly string[]): string {
+  if (path.length === 0) return "";
+  let result = "";
+  for (let i = 0; i < path.length; i++) {
+    result += "/";
+    const segment = path[i];
+    for (let j = 0; j < segment.length; j++) {
+      const ch = segment[j];
+      if (ch === "~") result += "~0";
+      else if (ch === "/") result += "~1";
+      else result += ch;
+    }
+  }
+  return result;
+}
+
+export function compileEditableFields(pointers: unknown): CompiledEditableFields {
+  if (!arrayIsArray(pointers)) {
+    throw new NativeTypeError("Editable fields must be an array of JSON Pointers.");
+  }
+  const parsed: (readonly string[])[] = [];
+  for (let i = 0; i < pointers.length; i++) {
+    const property = objectGetOwnPropertyDescriptor(pointers, i);
+    if (!property || !objectHasOwn(property, "value") || typeof property.value !== "string") {
+      throw new NativeTypeError(`Editable field entry at index ${i} must be a JSON Pointer string.`);
+    }
+    append(parsed, parseJsonPointer(property.value));
+  }
+  return objectFreeze(parsed);
+}
+
+function isPathPrefix(prefix: readonly string[], target: readonly string[]): boolean {
+  if (prefix.length > target.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    if (prefix[i] !== target[i]) return false;
+  }
+  return true;
+}
+
+function isPathAllowed(path: readonly string[], allowed: CompiledEditableFields): boolean {
+  for (let i = 0; i < allowed.length; i++) {
+    if (isPathPrefix(allowed[i], path)) return true;
+  }
+  return false;
+}
+
+function firstDisallowedPath(ops: readonly PatchOp[], allowed: CompiledEditableFields): readonly string[] | undefined {
+  for (let i = 0; i < ops.length; i++) {
+    const path = ops[i].path;
+    if (!isPathAllowed(path, allowed)) return path;
+  }
+  return undefined;
+}
 
 function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
@@ -261,7 +358,24 @@ function applyOp(root: unknown, op: PatchOp): unknown {
   return result;
 }
 
-export function mergeDrafts(original: unknown, edits: readonly EditorDraft[]): MergeResult {
+export function mergeDrafts(
+  original: unknown,
+  edits: readonly EditorDraft[],
+  options?: MergeDraftsOptions,
+): MergeResult {
+  let allowedPaths: CompiledEditableFields | undefined;
+  if (options !== undefined) {
+    const compiled = ownValue(options, "compiledEditableFields");
+    if (compiled !== undefined) {
+      allowedPaths = compiled as CompiledEditableFields;
+    } else {
+      const raw = ownValue(options, "editableFields");
+      if (raw !== undefined) {
+        allowedPaths = compileEditableFields(raw);
+      }
+    }
+  }
+
   const sorted: EditorDraft[] = [];
   for (let i = 0; i < edits.length; i++) append(sorted, edits[i]);
   reflectApply(arraySort, sorted, [(a: EditorDraft, b: EditorDraft) => a.by < b.by ? -1 : a.by > b.by ? 1 : 0]);
@@ -274,6 +388,16 @@ export function mergeDrafts(original: unknown, edits: readonly EditorDraft[]): M
       return { ok: false, by, reason: `Edit hook cannot mutate authority field ${stringify(field)}.` };
     }
     const ops = diffDraft(original, draft);
+    if (allowedPaths !== undefined) {
+      const disallowed = firstDisallowedPath(ops, allowedPaths);
+      if (disallowed !== undefined) {
+        return {
+          ok: false,
+          by,
+          reason: `Edit hook ${by} cannot edit field ${stringify(formatJsonPointer(disallowed))}.`,
+        };
+      }
+    }
     if (ops.length > 0) append(patches, { by, ops });
   }
 
@@ -304,6 +428,17 @@ export function mergeDrafts(original: unknown, edits: readonly EditorDraft[]): M
   const field = authorityMutation(original, value);
   if (field !== undefined) {
     return { ok: false, by: "core", reason: `Edit hook cannot mutate authority field ${stringify(field)}.` };
+  }
+  if (allowedPaths !== undefined) {
+    const finalOps = diffDraft(original, value);
+    const disallowed = firstDisallowedPath(finalOps, allowedPaths);
+    if (disallowed !== undefined) {
+      return {
+        ok: false,
+        by: "core",
+        reason: `Merged edit cannot modify field ${stringify(formatJsonPointer(disallowed))}.`,
+      };
+    }
   }
   return { ok: true, value, changed: patches.length > 0 };
 }
