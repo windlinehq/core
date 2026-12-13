@@ -262,3 +262,23 @@ test("stop delivers unload events to each hook plugin except for its own unload"
     }
   });
 });
+
+test.each(["crash", "unload"] as const)("%s keeps its observers when stop begins during cleanup", async (action) => {
+  await withTempHome(async (home) => {
+    const event = action === "crash" ? "PluginKIA" : "PluginUnloaded";
+    const observer = await writeLifecyclePlugin(home, "observer", { hooks: [`core:${event}`] });
+    await writeLifecyclePlugin(home, "worker");
+    const core = await startCore({ home, log() {} });
+    try {
+      expect(core.rejected).toEqual([]);
+      const cleanup = core[action]("worker", "Retiring.");
+      await Promise.all([cleanup, core.stop()]);
+      const expected = coreEvent(event, { plugin: "worker", scopes: [], severity: "minor", reason: "Retiring." });
+      const { checks, ends } = await loadPlugin(observer);
+      expect(checks).toEqual([expected]);
+      expect(ends).toEqual([expected]);
+    } finally {
+      await core.stop();
+    }
+  });
+});

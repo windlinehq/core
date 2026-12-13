@@ -487,9 +487,10 @@ export async function startCore(options: StartCoreOptions = {}) {
       if (!plugin) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
 
       const { plugins, payloads } = collectTakeDown(plugin, message, "unload");
+      const hooks = events.snapshotHooks("core:PluginUnloaded");
       await unloadInOrder(plugins);
       for (const payload of payloads) {
-        await events.emitCore("PluginUnloaded", payload, { excludePrincipal: `plugin:${payload.plugin}` });
+        await events.emitCore("PluginUnloaded", payload, { hooks, excludePrincipal: `plugin:${payload.plugin}` });
       }
     },
     async mia(name: string, reason: unknown) {
@@ -507,9 +508,10 @@ export async function startCore(options: StartCoreOptions = {}) {
 
       const { plugins, reports, payloads } = collectTakeDown(plugin, message, "crash");
       for (const report of reports) crashed.push(report);
+      const hooks = events.snapshotHooks("core:PluginKIA");
       await unloadInOrder(plugins, reports);
       for (const payload of payloads) {
-        await events.emitCore("PluginKIA", payload, { excludePrincipal: `plugin:${payload.plugin}` });
+        await events.emitCore("PluginKIA", payload, { hooks, excludePrincipal: `plugin:${payload.plugin}` });
       }
     },
   };
