@@ -467,3 +467,16 @@ test.skipIf(process.platform === "win32")("refuses accessible or linked secrets 
     expect(load).toThrow();
   }
 });
+
+test("verification and revocation reject noncanonical delegation signatures", () => {
+  const home = createTempHome();
+  const store = createStore(home);
+  const tokens = createTokenManager({ home, store });
+  const { token } = tokens.mint({ userId: "root" });
+  const { delegation } = tokens.signDelegation({ token, plugin: "agent" });
+  const padded = delegation + "==";
+  expect(() => tokens.verifyDelegation(padded)).toThrow(/signature/);
+  expect(tokens.inspectDelegationUnverifiedOwner(padded)).toBeNull();
+  expect(tokens.revokeDelegation(padded, "root")).toBe(false);
+  expect(tokens.verifyDelegation(delegation).plugin).toBe("agent");
+});

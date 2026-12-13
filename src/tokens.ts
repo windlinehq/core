@@ -245,6 +245,19 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
 
   const { privateKey, publicKey } = loadOrCreateSigningKey(home);
 
+  function verifySignature(delegation: string): DelegationClaims {
+    const parts = typeof delegation === "string" ? delegation.split(".") : [];
+    if (parts.length !== 3 || parts[0] !== DELEGATION_PREFIX || !parts[1] || !parts[2]) {
+      throw new Error("Invalid delegation format.");
+    }
+    const signature = Buffer.from(parts[2], "base64url");
+    if (signature.length !== 64 || signature.toString("base64url") !== parts[2] ||
+        !verify(null, Buffer.from(`${parts[0]}.${parts[1]}`, "utf8"), publicKey, signature)) {
+      throw new Error("Invalid delegation signature.");
+    }
+    return parseClaims(parts[1]);
+  }
+
   function validateTtl(ttlMs: number | undefined): number {
     const ttl = ttlMs ?? defaultTtlMs;
     if (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl <= 0) {
@@ -416,28 +429,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
     },
 
     verifyDelegation(delegation: string, options?: VerifyDelegationOptions): VerifiedDelegation {
-      if (typeof delegation !== "string") {
-        throw new Error("Invalid delegation format.");
-      }
-      const parts = delegation.split(".");
-      if (parts.length !== 3 || parts[0] !== DELEGATION_PREFIX || !parts[1] || !parts[2]) {
-        throw new Error("Invalid delegation format.");
-      }
-
-      const signingInput = `${parts[0]}.${parts[1]}`;
-      const sigBytes = Buffer.from(parts[2], "base64url");
-      let validSig = false;
-      try {
-        validSig = verify(null, Buffer.from(signingInput, "utf8"), publicKey, sigBytes);
-      } catch {
-        validSig = false;
-      }
-      if (!validSig) {
-        throw new Error("Invalid delegation signature.");
-      }
-
-      const claims = parseClaims(parts[1]);
-
+      const claims = verifySignature(delegation);
       const timestamp = now();
       if (claims.issuedAt > timestamp) {
         throw new Error("Delegation is not yet valid.");
@@ -488,7 +480,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
     },
 
     revokeDelegation(delegationId: string, userId: string): boolean {
-      if (typeof delegationId !== "string" || delegationId.length === 0) {
+      if (typeof delegationId !== "string" || !/^del_[A-Za-z0-9_-]{22}$/.test(delegationId)) {
         return false;
       }
       return store.revokeDelegation(delegationId, userId, now());
@@ -497,20 +489,8 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
     inspectDelegationUnverifiedOwner(
       delegationOrId: string,
     ): { delegationId: string; userId: string } | null {
-      if (typeof delegationOrId !== "string" || !delegationOrId.startsWith(`${DELEGATION_PREFIX}.`)) {
-        return null;
-      }
-      const parts = delegationOrId.split(".");
-      if (parts.length !== 3 || !parts[1] || !parts[2]) {
-        return null;
-      }
       try {
-        const signingInput = `${parts[0]}.${parts[1]}`;
-        const sigBytes = Buffer.from(parts[2], "base64url");
-        if (!verify(null, Buffer.from(signingInput, "utf8"), publicKey, sigBytes)) {
-          return null;
-        }
-        const claims = parseClaims(parts[1]);
+        const claims = verifySignature(delegationOrId);
         return { delegationId: claims.id, userId: claims.userId };
       } catch {
         return null;
