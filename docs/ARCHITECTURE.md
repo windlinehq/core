@@ -17,7 +17,6 @@
 13. [Networking between installs](#13-networking-between-installs)
 14. [Testing](#14-testing)
 15. [Example flow: a PR review agent](#15-example-flow-a-pr-review-agent)
-16. [Open Questions](#16-open-questions)
 
 ## 1. Vision and principles
 
@@ -27,16 +26,6 @@ Two builds guide the design:
 
 - **A Grok Bot clone:** an agent reachable over iMessage, Slack, GitHub comments and similar channels.
 - **A CodeRabbit clone:** an agent that wakes on pull requests, reads and tests the code, and replies as a bot account.
-
-### Why v2 exists
-
-v1 got carried away making the UI and plugins good. Windline dogfooded itself within a week, which falsely suggested core was a solid foundation. It wasn't. The clearest symptom was that the agent and core were "basically married":
-
-- The UI fired an event that wrote to the session database, which core owned.
-- The agent noticed the write and started a run.
-- The coupling went through core's storage, not through a defined interface.
-
-The priority for v2 is to make core better before anything else, and to think harder now so that 2027 is easier.
 
 ### Principles
 
@@ -74,7 +63,7 @@ flowchart TB
 - Loads plugins, validates manifests, and validates plugin config slices against declared JSON Schema 2020-12 schemas.
 - Matches scopes using SDK cardinality metadata, supporting both single-provider and named multi-provider addressing.
 - Stamps the caller principal (`plugin:<name>` and nested `.as(...)` suffixes) on every scope call and event.
-- Carries events through the Q15 pre-hook pipeline (`edit` then `check`, with structural diff/merge, conflict rejection, JSON Schema 2020-12 validation, deep freeze, and configurable check timeout), followed by `run` and `end`.
+- Carries events through the pre-hook pipeline (`edit` then `check`, with structural diff/merge, conflict rejection, JSON Schema 2020-12 validation, deep freeze, and configurable check timeout), followed by `run` and `end`.
 - Runs the plugin lifecycle and emits built-in `core:PluginKIA`, `core:PluginMIA`, and `core:PluginUnloaded` events carrying `"fatal"` or `"minor"` severity.
 - Owns users, groups, principal attachments, auth attachments, allow/deny permission lists, hashed login tokens, and Ed25519 signed delegations in a SQLite database inside the Windline data directory.
 - Hands plugins shared utilities: isolated configuration slices and a bound logger.
@@ -121,15 +110,15 @@ A **scope** is how a plugin exposes capabilities to other plugins. Scopes are th
 
 ### Definition and ownership
 
-- **Decision:** Scope shapes (methods, events, permissions) are **defined by the SDK**.
+- Scope shapes (methods, events, permissions) are **defined by the SDK**.
 - To replace `windline-agent`, you import the SDK and report the `agent` scope and its capabilities correctly. That is all that is required.
 - The **scope owner** (the provider) owns and emits the scope's events. For example, `windline-agent` emits the agent scope's events. The event is *defined* in the scope (in the SDK), *fired* by the provider, and *carried* by core.
 
 ### Versioning
 
-**Decision:** Scopes are versioned, written `agent@1`, `agent@2`. Consumers should upgrade as soon as they can.
+Scopes are versioned, written `agent@1`, `agent@2`. Consumers should upgrade as soon as they can.
 
-**Decision:** Old versions are supported through an **adapter pattern**:
+Old versions are supported through an **adapter pattern**:
 
 - The provider includes a class that reimplements all `agent@1` functions and only calls `agent@2`. The plugin is effectively calling itself, so there is no extra scope hop.
 - When a newer version ships, only the changed parts need updating.
@@ -187,7 +176,7 @@ Because scopes expose the caller's identity, the secrets plugin keeps a creator 
 
 ### New scopes
 
-**Decision:** New scopes should preferably be **PR'd into the official SDK**. The reason is to avoid needing a plugin for a plugin. The maintainer will likely accept a proposed scope or rewrite it to be better. The official SDK stays the single source of truth for scope definitions.
+New scopes should preferably be **PR'd into the official SDK**. The reason is to avoid needing a plugin for a plugin. The official SDK stays the single source of truth for scope definitions.
 
 ---
 
@@ -195,12 +184,12 @@ Because scopes expose the caller's identity, the secrets plugin keeps a creator 
 
 ### What a plugin is
 
-- **Decision:** A plugin is **Bun TypeScript**, loaded **in core's process**.
+- A plugin is **Bun TypeScript**, loaded **in core's process**.
 - There is no multi-language support by design. A plugin can still bridge to anything, as long as it speaks the scope it provides. Examples: a Python process over JSON-RPC, or a remote Codex over TCP. Other plugins don't see or care.
 
 ### Data ownership
 
-**Decision:** Plugins own their own data.
+Plugins own their own data.
 
 - Persistence for sessions, messages and runs belongs to the agent plugin. They persist for as long as the agent plugin persists them.
 - Core never touches plugin data.
@@ -208,16 +197,14 @@ Because scopes expose the caller's identity, the secrets plugin keeps a creator 
 
 ### Swapping providers and portability
 
-**Decision:** When you swap a scope's provider, whether data carries over depends on whether the new plugin imports the old one's data. The scope does not mandate an export. Importing is the incoming plugin's job.
-
-> **Proposal:** An optional, versioned **export capability** in the agent scope, so importers can read a stable shape instead of another plugin's raw database.
+When you swap a scope's provider, whether data carries over depends on whether the new plugin imports the old one's data. The scope does not mandate an export. Importing is the incoming plugin's job.
 
 ### Rules of thumb for plugin authors
 
 - Import the SDK and implement scope shapes exactly.
 - Own and persist your own data.
 - Read your config slice. Ship a schema for it.
-- Enforce permissions on anything you provide (see [IAM](#8-iam-principals-and-permissions)).
+- Enforce permissions on anything you provide (see [permissions](#8-users-groups-permissions-tokens-and-delegations)).
 
 ---
 
@@ -227,7 +214,7 @@ Because scopes expose the caller's identity, the secrets plugin keeps a creator 
 
 ### What windline-agent is
 
-**Decision:** `windline-agent` is a **wrapper and bridge/mediator**.
+`windline-agent` is a **wrapper and bridge/mediator**.
 
 - It makes harnesses, such as the Codex CLI and Claude Code, see and use Windline's tooling.
 - It does **not** run inference loops.
@@ -235,7 +222,7 @@ Because scopes expose the caller's identity, the secrets plugin keeps a creator 
 
 ### Inference plugins
 
-- **Decision:** `windline-codex` wraps the **entire Codex CLI**. There is no way to use it as a plain Responses API, and the same holds for Claude Code and similar harnesses.
+- `windline-codex` wraps the **entire Codex CLI**. There is no way to use it as a plain Responses API, and the same holds for Claude Code and similar harnesses.
 - The inference scope is somewhat proprietary, but tries to replicate what the Responses API does.
 - Harness plugins (for example `windline-claudecode`) start a **local MCP server** that proxies Windline's tool system to MCP and back.
 - A raw-API inference plugin, one that works a turn at a time, **owns its own inference and tool loop**. The agent can't own it.
@@ -246,12 +233,7 @@ Because scopes expose the caller's identity, the secrets plugin keeps a creator 
 2. When the model calls a tool, the main run event notifies the providing plugin, which produces the response.
 3. When a harness such as Codex calls a tool (via local MCP or similar), the call and data are forwarded to the agent. The agent decides what to do: approvals, denials, forwarding and so on. It does **not** kill the harness.
 
-**Limitation (decision):** Harness-native tools, such as Codex's own, can't be managed or intercepted. It is unnecessary, and not every harness supports it. Even if all of a harness's built-in tools are denied, Windline only owns the tools it provides.
-
-> **Proposals:**
-> - The inference plugin's manifest declares its native tools and whether they can be disabled.
-> - The MCP proxy ships as a shared SDK helper.
-> - An SDK loop helper ships for raw-API inference plugins, alongside the MCP proxy helper.
+Harness-native tools, such as Codex's own, can't be managed or intercepted. It is unnecessary, and not every harness supports it. Even if all of a harness's built-in tools are denied, Windline only owns the tools it provides.
 
 ```mermaid
 flowchart LR
@@ -267,15 +249,15 @@ flowchart LR
     MCP --> Harness
 ```
 
-### v1 coupling, fixed
+### Session storage
 
-In v2, the UI (or any channel) calls the agent scope (for example `agent.sendMessage`). The agent owns storage. Core never touches session rows.
+The UI (or any channel) calls the agent scope (for example `agent.sendMessage`). The agent owns storage. Core never touches session rows.
 
 ---
 
 ## 6. Context
 
-**Decision:** A `context` scope provides things like personality, instructions and skills.
+A `context` scope provides things like personality, instructions and skills.
 
 - It uses a **pull model**. The agent *wants* context. When context is available, the agent pulls content such as the system prompt during its events (for example, inference).
 - Context is **single-provider**. Other plugins talk to it over the scope to add their own instructions.
@@ -286,7 +268,7 @@ In v2, the UI (or any channel) calls the agent scope (for example `agent.sendMes
 
 ## 7. Channels
 
-**Decision:** There is **no shared channel scope**. Channels such as iMessage, Slack and GitHub comments are plain plugins. Each one works with the same scopes as any other plugin, and exposes its own tools.
+There is **no shared channel scope**. Channels such as iMessage, Slack and GitHub comments are plain plugins. Each one works with the same scopes as any other plugin, and exposes its own tools.
 
 The iMessage plugin needs:
 
@@ -326,13 +308,15 @@ Core owns users, groups, principal attachments, auth attachments, allow and deny
 
 ## 9. Trust model
 
-**Decision:** **"You installed it, you own it."**
+**"You installed it, you own it."**
 
-Plugins run in core's process, and plugins can be installed from a URL. The rule is the microwave rule: the last person to touch it is responsible for its soul. If you touch it, you deal with it.
+Install only plugins you trust. All eligible plugins run in core's process,
+including when you invoke a single plugin through the CLI. The selected plugin
+also receives the root CLI token.
 
 What this means in practice:
 
-- Permissions and `iam` govern behavior **through scopes**.
+- Providers enforce permissions **through scopes**.
 - They are **not a sandbox** against a malicious in-process plugin. Such a plugin could read the disk directly.
 - Installing a plugin is an act of trust. Windline does not claim otherwise.
 
@@ -342,40 +326,14 @@ What this means in practice:
 
 The web UI is **optional** and is itself a plugin. Exposure follows one pattern: the browser talks over a websocket to the UI plugin, which fetches data through scopes and responds. There is no HTTP in core.
 
-### Decisions
-
 - A UI plugin calls the **agent scope** (for example `agent.sendMessage`). It never writes into storage that core owns.
 - Settings forms are generated from each plugin's **config schema** (see [Config](#config)).
-
-### The problem (not yet solved)
-
-Plugin-contributed UI will probably need **its own scope**. It is hard because:
-
-- Dynamic UI is harder to type-safe than a tool call.
-- Anyone can't be allowed to throw arbitrary content into the UI.
-- Defining a standard risks favoring Windline's official UI over others.
-
-The furthest v1 got was a **Settings scope**. Every plugin with config provided one, describing human-readable settings through a form system. It is unclear whether that scales to real interfaces beyond buttons and knobs.
-
-**Pain example (v1, `windline-computer`):** read-only VNC was added to the file previewer so agents could send a markdown link to their browser for a human to watch. It was a workaround, and it breaks as soon as a VNC password is involved.
-
-### Proposals (not decisions)
-
-> **Proposal 1: typed component vocabulary.** The UI scope is a typed, declarative vocabulary of components (forms, tables, logs, status, streams). It is renderer-agnostic, so any UI plugin can render it.
->
-> **Proposal 2: sandboxed escape hatch.** Bespoke views use an iframe or web component in a sandbox.
->
-> **Proposal 3: first-class "live view".** A live-view component in the UI scope, where the providing plugin issues short-lived, scoped view tokens so a password never reaches the UI or a link.
-
-**Open:** Whether any of these is adopted, and what the UI scope's actual shape is.
-
----
 
 ## 11. Install and filesystem layout
 
 ### Layout
 
-**Decision:** `/opt/windline` is dead. Everything lives in the Windline home, so each Windline's folders and filesystem are self-contained.
+Each Windline instance keeps its files in its own home directory.
 
 ```
 <windline-home>/
@@ -389,7 +347,7 @@ The furthest v1 got was a **Settings scope**. Every plugin with config provided 
 
 ### One home per agent
 
-**Decision:** One Windline install and home per agent instance. Installs are cheap.
+One Windline install and home per agent instance. Installs are cheap.
 
 - A fresh agent is a fresh home.
 - Plugin ports need adjusting per instance.
@@ -397,24 +355,18 @@ The furthest v1 got was a **Settings scope**. Every plugin with config provided 
 
 ### CLI and install flow
 
-- The `windline` CLI is near-embedded in core. It edits files (and git). It is essentially a convenient way to talk to core.
-- The original install story: `git clone windlinehq/core && ./install.sh`, which sets up the `windline` CLI and core, followed by `windline plugin install <github url>` for each plugin (agent, context, github, codex, computer).
-- Presets are bash scripts. There is no CodeRabbit preset yet.
-- Configuration is through `config.toml`. Agents can configure Windline themselves.
-
-**Open:** How `install.sh` targets the Windline home directory is not specified.
-
----
+Use `windline plugin install <source>` to install a plugin. See the
+[CLI reference](./CLI.md) for accepted sources and configuration commands.
 
 ## 12. Scheduling
 
-**Decision:** Scheduling and time-based wake-ups are **just a plugin**, for example a cron plugin that sends internal wake-up messages through the agent scope. Not core, not the agent scope.
+Scheduling and time-based wake-ups are **just a plugin**, for example a cron plugin that sends internal wake-up messages through the agent scope. Not core, not the agent scope.
 
 ---
 
 ## 13. Networking between installs
 
-**Decision:** There is **no install-to-install protocol**. Core knows nothing about networking.
+There is **no install-to-install protocol**. Core knows nothing about networking.
 
 - Installs talk only through something like a `windline-http` plugin, or through ordinary user-facing surfaces (a UI or a channel).
 - An install is treated like any other outside party.
@@ -423,7 +375,7 @@ The furthest v1 got was a **Settings scope**. Every plugin with config provided 
 
 ## 14. Testing
 
-**Decision:** Windline is built on Bun, so plugins are tested with **`bun test`**. There is **no mock or fake core**. Tests run a **real core**, which is light enough that it doesn't matter.
+Windline is built on Bun, so plugins are tested with **`bun test`**. There is **no mock or fake core**. Tests run a **real core**, which is light enough that it doesn't matter.
 
 ---
 
@@ -437,7 +389,7 @@ The CodeRabbit-style build uses these plugins:
 | `windline-agent` | The agent scope: projects, sessions, runs; mediates tools |
 | `windline-context` | Personality, instructions, skills |
 | `windline-codex` | Inference (wraps the Codex CLI) |
-| `windline-computer` | Planned: Docker with desktop use and exec |
+| `windline-computer` | Desktop and command execution in this example |
 | `windline-github` | Tools, comments, wake on PR open or comment |
 
 ```mermaid
@@ -466,23 +418,3 @@ sequenceDiagram
 With identity in play, the wake comes from a nested principal such as `plugin:windline-github:<username>`, which is capped by `plugin:windline-github`.
 
 If a safety plugin is installed, it hooks `PreToolRun` and can cancel a call to the `windline-computer` exec tool (see [Events and hooks](#events-and-hooks)).
-
----
-
-## 16. Open Questions
-
-These are unresolved in the notes and are not decided in this doc.
-
-1. **Hot reload.** Is hot reload wanted, or is v2 restart-only? The notes describe reload as desirable but hard because scopes initialize once, and the lifecycle (`load → ready → reload → unload`, restart-only first) was a proposal.
-2. **Crash and hang handling.** Core "tries to survive", and a sole-provider crash can take down plugins that require its scope. How crashes and hangs of in-process plugins are isolated or handled is not defined.
-3. **Install script.** How `install.sh` targets the Windline home directory. The layout under the home is `config.toml` at the home root, core storage under `data/`, and `data/<plugin>/` per plugin.
-4. **UI scope shape.** None of the three UI proposals (typed component vocabulary, sandboxed escape hatch, live view with short-lived tokens) is adopted, and the problem of type-safe dynamic UI that doesn't favor the official UI is open.
-5. **Data portability on provider swap.** Whether to add the proposed optional, versioned export capability to the agent scope.
-6. **Native tools in harnesses.** Whether the inference manifest should declare native tools and whether they can be disabled (proposal only).
-7. **SDK helpers.** Whether to ship the MCP proxy helper, the raw-API loop helper, and the permission-check helper (all proposals).
-8. **Permission details.** Wildcard semantics (single segment versus `**`), approve-once versus approve-always, and the exact merge rule for requests are proposals.
-9. **Name for linked principals.** What a set of linked principals is called ("people" was floated, name TBD).
-10. **Principal log tagging.** Whether log lines are tagged with the acting principal (proposal).
-11. **Service account definition.** Whether a service account is a principal with no channel (proposal).
-12. **Vouching semantics.** Whether the parent prefix of a nested principal means "who vouches for this identity" (proposal).
-13. **Presets.** Presets are bash scripts, and there is no CodeRabbit preset yet.

@@ -1,10 +1,10 @@
 # Windline home
 
-The default Windline home is `~/.windline`. Set `WINDLINE_HOME` to use another
-folder. An explicit `home` option takes precedence over the environment variable.
+The default Windline home is the user's `.windline` directory.
+Set `WINDLINE_HOME` to use another folder. An explicit `home` option takes precedence over the environment variable.
 
 ```text
-~/.windline/
+<windline-home>/
   core/
   plugins/
   data/<plugin-name>/

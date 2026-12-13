@@ -1,4 +1,4 @@
-# Windline Core: Build Checklist (v2)
+# Windline core checklist
 
 Core-only build checklist for `windlinehq/core`. Derived from [ARCHITECTURE.md](./ARCHITECTURE.md).
 
@@ -22,13 +22,12 @@ and the core permissions SQLite database in the Windline data directory.
 
 ## 2. Plugin loading and manifest
 
-- [x] Define and validate the plugin manifest format (name, entry point, provided scopes, required/wanted scopes, hooks including built-in `core:*` lifecycle hooks, requested permissions, JSON Schema 2020-12 config schema).
+- [x] Define and validate the plugin manifest format (name, entry point, provided scopes, required/wanted scopes, hooks including built-in `core:*` lifecycle hooks, requested permissions stored without automatic grants, JSON Schema 2020-12 config schema).
 - [x] Load Bun TypeScript plugins in core's process.
 - [x] Check manifests before loading and keep starting valid plugins when one fails.
 - [x] Create each plugin's data directory with `ensurePluginDataDir` when registered or installed.
 - [x] Let one plugin provide any number of scopes when cardinality allows.
 - [x] Support `require` and `want` dependencies.
-- [ ] Auto-grant manifest-declared permissions at install or startup (not built; manifest `permissions` remain stored metadata).
 
 ## 3. Scope registry and multi-provider addressing
 
@@ -45,7 +44,7 @@ and the core permissions SQLite database in the Windline data directory.
 - [x] Make the stamp unforgeable with captured builtins and frozen null-prototype objects.
 - [x] Keep nested principal strings intact through `.as(suffix)` on both `ScopeHandle` and `ScopesHandle`.
 
-## 5. Events, Q15 pre-hook pipeline, and schema validation
+## 5. Events, pre-hook pipeline, and schema validation
 
 - [x] Build the event bus with frozen envelopes routed by scope ref and event name.
 - [x] Restrict scope event emission to started providers of that exact ref.
@@ -59,7 +58,6 @@ and the core permissions SQLite database in the Windline data directory.
 ## 6. Lifecycle, crashes, and built-in events
 
 - [x] Implement restart-only load, ready, and unload lifecycle with `core.stop()` unloading in reverse start order and `core.unload(name, reason?)` for clean single-plugin unload.
-- [ ] Implement hot refresh notifications for live plugin add/remove without restart.
 - [x] Survive plugin crashes and take down required dependents transitively while keeping wanted consumers running.
 - [x] Emit built-in lifecycle events `core:PluginKIA`, `core:PluginMIA`, and `core:PluginUnloaded` with `{ plugin, scopes, severity: "fatal" | "minor", reason }`.
 - [x] Expose `core.mia(name, reason)` and optional `scopeCallTimeoutMs` automatic MIA detection.
@@ -70,7 +68,6 @@ and the core permissions SQLite database in the Windline data directory.
 - [x] Validate plugin config slices against declared JSON Schema 2020-12 schemas at boot and in `windline config validate`.
 - [x] Expose declared config schemas through `core.schemas()` and `windline schema`.
 - [x] Provide a bound plugin logger that escapes control characters.
-- [ ] Principal log tagging on plugin log lines (not built).
 
 ## 8. Users, groups, permissions, tokens, and signed delegations
 
@@ -88,12 +85,11 @@ and the core permissions SQLite database in the Windline data directory.
 - [x] Build the `windline` CLI embedded in core (`home`, `config path/show/validate/set/unset`, `plugin list/install/run`, `schema`, `--help`).
 - [x] Support `windline plugin install <source>` from GitHub URLs (with stall detection and TTY spinner) without npm.
 - [x] Support `windline plugin run <plugin> [args...]` passing `root`'s long-lived CLI token directly.
-- [ ] Build `install.sh` targeting the Windline home directory.
 
 ## 10. Testing
 
 - [x] Test with `bun test` against a real core in isolated temporary homes.
-- [x] Cover single and multi-provider cardinality, named scope calls, unforgeable caller stamps, Q15 concurrent edit/check/schema/freeze/timeout, lifecycle events and severity, SQLite permissions, deny-wins, root invariants, grant-only-what-you-hold, tokens, signed delegations, CLI root token run, and config schema validation.
+- [x] Cover single and multi-provider cardinality, named scope calls, unforgeable caller stamps, concurrent edit/check/schema/freeze/timeout, lifecycle events and severity, SQLite permissions, deny-wins, root invariants, grant-only-what-you-hold, tokens, signed delegations, CLI root token run, and config schema validation.
 - [x] Keep the PR-review integration test passing with stub plugins.
 
 ## 11. Explicitly out of core

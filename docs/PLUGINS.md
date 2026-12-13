@@ -159,7 +159,7 @@ Schema 2020-12 event schemas in `PluginDefinition.eventSchemas` (keyed by
 and `check`. Core checks for an exact match with `manifest.hooks` after import
 and before `init`.
 
-### Q15 pre-hook pipeline (`edit` and `check`)
+### Pre-hook pipeline (`edit` and `check`)
 
 1. All `edit` hooks run concurrently with no plugin ordering. Each editor
    receives an isolated mutable draft created via `structuredClone` from the
