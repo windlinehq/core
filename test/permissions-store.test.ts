@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -258,6 +258,7 @@ describe("tokens and delegations", () => {
         .get(minted.tokenId) as { id: string; token_hash: string };
       expect(row.token_hash).not.toBe(minted.token);
       expect(row.token_hash).toHaveLength(64);
+      expect(row.token_hash).toBe(createHash("sha256").update(minted.token).digest("hex"));
     } finally {
       rawDb.close();
     }
