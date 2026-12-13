@@ -1,0 +1,43 @@
+{
+  "name": "@windline/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript scope contracts, core runtime types, and permission node helpers for Windline plugins.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/windlinehq/core.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/windlinehq/core/tree/main/packages/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/windlinehq/core/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "test": "bun test",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run build"
+  }
+}

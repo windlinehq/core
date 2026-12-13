@@ -1,15 +1,4 @@
-export type Cardinality = "single" | "multiple";
-
-export interface ScopeMetadata {
-  name: string;
-  version: number;
-  cardinality: Cardinality;
-}
-
-export const scopes: readonly Readonly<ScopeMetadata>[];
-
-export type ScopeRef = `${string}@${bigint}`;
-export type EventScopeRef = ScopeRef | "core";
+import type { EventScopeRef, ScopeRef } from "./catalog.js";
 
 export type JsonSchema = Record<string, unknown>;
 

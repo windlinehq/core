@@ -211,7 +211,7 @@ test("the repository tests use the core implementation", async () => {
   const transpiler = new Bun.Transpiler({ loader: "ts" });
 
   // Look for alternate startCore exports in literal imports. Fixture entry paths come from temporary homes.
-  for (const root of ["src", "test", "vendor"]) {
+  for (const root of ["src", "test", "packages"]) {
     const directory = new URL(`../${root}/`, import.meta.url);
     for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
       if (entry.isDirectory()) continue;
