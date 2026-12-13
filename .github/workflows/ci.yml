@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build SDK
+        run: bun run build:sdk
+
+      - name: Typecheck SDK
+        run: bun run --cwd packages/sdk typecheck
+
+      - name: Typecheck core
+        run: bun run typecheck
+
+      - name: Run tests
+        run: bun test
+
+      - name: Verify SDK tarball
+        working-directory: packages/sdk
+        run: npm pack --dry-run
