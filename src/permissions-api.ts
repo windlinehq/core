@@ -88,10 +88,10 @@ function createAuthorization(
       return { userId: tokens.verify(token).userId, authenticatedByToken: true };
     }
 
-    const verified = tokens.verifyDelegation(
-      delegation!,
-      pluginName === undefined ? {} : { expectedPlugin: pluginName },
-    );
+    if (pluginName === undefined) {
+      throw new Error("Delegated administration requires a plugin context.");
+    }
+    const verified = tokens.verifyDelegation(delegation!, { expectedPlugin: pluginName });
     return { userId: verified.userId, subset: verified.permissions, callerPrincipal: principal };
   }
 
@@ -100,9 +100,8 @@ function createAuthorization(
 
     const attachedUsers = new Set([store.resolvePrincipal(caller)]);
     if (caller.startsWith("plugin:")) {
-      const separator = caller.indexOf(":", "plugin:".length);
-      if (separator !== -1) {
-        attachedUsers.add(store.resolvePrincipal(caller.slice(0, separator)));
+      for (let i = caller.indexOf(":", "plugin:".length); i !== -1; i = caller.indexOf(":", i + 1)) {
+        attachedUsers.add(store.resolvePrincipal(caller.slice(0, i)));
       }
     }
 
@@ -132,6 +131,12 @@ function createAuthorization(
   function check(input: PermissionCheckInput): PermissionCheckResult {
     const { permission, delegation, token, principal: targetPrincipal, userId, caller } = input;
     assertValidPermissionNode(permission);
+    if ([token, delegation, targetPrincipal].filter((value) => value !== undefined).length > 1) {
+      return freeze({ allowed: false, reason: "Conflicting permission check credentials." });
+    }
+    if (caller !== undefined && (typeof caller !== "string" || !caller.trim())) {
+      return freeze({ allowed: false, reason: "Invalid caller." });
+    }
 
     function checkUser(targetUserId: string, targetCaller?: string): PermissionCheckResult {
       if (!store.hasPermission(targetUserId, permission)) {
@@ -144,9 +149,10 @@ function createAuthorization(
     }
 
     if (delegation !== undefined) {
-      const verifyOptions = caller !== undefined
-        ? { expectedCaller: caller }
-        : pluginName !== undefined ? { expectedPlugin: pluginName } : {};
+      if (caller === undefined && pluginName === undefined) {
+        return freeze({ allowed: false, reason: "Delegation requires a caller." });
+      }
+      const verifyOptions = caller !== undefined ? { expectedCaller: caller } : { expectedPlugin: pluginName };
       let verified;
       try {
         verified = tokens.verifyDelegation(delegation, verifyOptions);
@@ -177,7 +183,7 @@ function createAuthorization(
       if (userId !== undefined && verified.userId !== userId) {
         return freeze({ allowed: false, reason: "Token user does not match requested userId." });
       }
-      return checkUser(verified.userId, caller);
+      return checkUser(verified.userId, caller ?? principal);
     }
 
     if (targetPrincipal !== undefined) {
@@ -185,6 +191,11 @@ function createAuthorization(
       if (!attachedUserId) {
         return freeze({ allowed: false, reason: "Principal is not attached to any user." });
       }
+      if (userId !== undefined && attachedUserId !== userId) {
+        return freeze({ allowed: false, reason: "Principal user does not match requested userId." });
+      }
+      const result = checkUser(attachedUserId, targetPrincipal);
+      if (!result.allowed || caller === undefined) return result;
       return checkUser(attachedUserId, caller);
     }
 
@@ -361,11 +372,12 @@ function createTokensHandle(
     },
     signDelegation: (input) => tokens.signDelegation(input),
     verifyDelegation(delegation, options) {
-      if (pluginName !== undefined && options?.requireCallerMatch) {
-        return tokens.verifyDelegation(delegation, {
-          ...options,
-          expectedPlugin: options.expectedPlugin ?? pluginName,
-        });
+      if (pluginName !== undefined && (options?.requireCallerMatch ||
+          (options?.expectedCaller === undefined && options?.expectedPlugin === undefined))) {
+        if (options?.expectedPlugin !== undefined && options.expectedPlugin !== pluginName) {
+          throw new Error("Delegation plugin mismatch with the calling plugin.");
+        }
+        return tokens.verifyDelegation(delegation, { ...options, expectedPlugin: pluginName });
       }
       return tokens.verifyDelegation(delegation, options);
     },

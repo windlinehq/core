@@ -215,7 +215,10 @@ directory.
   token or deleting its user also invalidates its delegations.
 - Cross-plugin checks through `context.permissions.check(...)` consider both
   the verified user (from the delegation or token) and any user attached to the
-  calling plugin principal.
+  calling plugin principal or its parent principals. Pass the stamped caller
+  when checking a delegation received through a scope call. Host permission
+  checks require an explicit caller for delegations. Delegated admin operations
+  require the named plugin's context.
 
 ## Lifecycle and built-in events
 

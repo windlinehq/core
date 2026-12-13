@@ -429,6 +429,9 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
         throw new Error("Delegation user does not exist.");
       }
 
+      if (options?.requireCallerMatch && options.expectedCaller === undefined && options.expectedPlugin === undefined) {
+        throw new Error("Delegation requires an expected caller or plugin.");
+      }
       if (options?.expectedPlugin !== undefined && claims.plugin !== options.expectedPlugin) {
         throw new Error(
           `Delegation plugin mismatch: expected ${JSON.stringify(options.expectedPlugin)}, got ${JSON.stringify(claims.plugin)}.`,

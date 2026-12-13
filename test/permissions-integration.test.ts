@@ -576,3 +576,34 @@ test("revocation by delegation id survives removal of the revoking administrator
     });
   });
 });
+
+test("checks require consistent identities, an audience and all parent caller permissions", async () => {
+  await withTempHome(async (home) => {
+    const directory = await writePlugin(home, "agent", {}, contextPlugin);
+    await withCore({ home }, async ({ tokens, permissions: p }) => {
+      const plugin = await pluginContext(directory);
+      const { token } = tokens.mint({ userId: "root" });
+      const { delegation } = tokens.signDelegation({ token, plugin: "other" });
+      const permission = "tools.read";
+      expect(() => plugin.tokens.verifyDelegation(delegation)).toThrow(/plugin mismatch/);
+      expect(() => plugin.tokens.verifyDelegation(delegation, {
+        expectedPlugin: "other", requireCallerMatch: true,
+      })).toThrow(/plugin mismatch/);
+      expect(() => tokens.verifyDelegation(delegation, { requireCallerMatch: true })).toThrow(/expected caller/);
+      expect(p.check({ permission, delegation }).allowed).toBe(false);
+      expect(() => p.createGroup("group", { actor: { delegation } })).toThrow(/plugin context/);
+      const caller = "plugin:other:team:task";
+      expect(p.check({ permission, delegation, caller }).allowed).toBe(true);
+      expect(p.check({ permission, delegation, caller, token }).allowed).toBe(false);
+      p.createUser("restricted");
+      p.attachPrincipal("plugin:other:team", "restricted");
+      p.attachPrincipal(caller, "root");
+      expect(p.check({ permission, delegation, caller }).allowed).toBe(false);
+      expect(p.check({ permission, principal: caller }).allowed).toBe(false);
+      expect(p.check({ permission, principal: caller, userId: "restricted" }).allowed).toBe(false);
+      p.attachPrincipal("plugin:agent", "restricted");
+      expect(plugin.permissions.check({ permission, token }).allowed).toBe(false);
+      expect(plugin.permissions.check({ permission, token, caller: "" }).allowed).toBe(false);
+    });
+  });
+});
