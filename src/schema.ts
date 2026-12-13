@@ -21,7 +21,7 @@ const AJV_OPTIONS = {
 
 const VALID_RESULT: SchemaValidationResult = Object.freeze({ valid: true });
 
-const sharedAjv = new Ajv2020(AJV_OPTIONS);
+const sharedAjv = new Ajv2020({ ...AJV_OPTIONS, addUsedSchema: false });
 const compiledCache = new WeakMap<object, CompiledJsonSchema>();
 
 function isSchemaObject(value: unknown): value is JsonSchema {
@@ -143,6 +143,9 @@ export function compileJsonSchema(schema: JsonSchema): CompiledJsonSchema {
     }
   } catch (error) {
     throw new Error(`Invalid JSON Schema 2020-12. ${errorMessage(error)}`);
+  } finally {
+    // Ajv caches schemas before meta-validation. Keep only successful weak entries.
+    if (ajv === sharedAjv) ajv.removeSchema(schema);
   }
 
   const compiled = wrapValidator(validate);

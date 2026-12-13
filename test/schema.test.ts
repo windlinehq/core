@@ -339,3 +339,10 @@ test("synchronous validation rejects async schemas, inherited fields and non-fin
   const number = compileJsonSchema({ type: "number" });
   for (const value of [NaN, Infinity, -Infinity]) expect(number(value).valid).toBe(false);
 });
+
+test("compiling the same invalid schema twice rejects both attempts", () => {
+  const schema = { required: ["field", "field"] };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(() => compileJsonSchema(schema)).toThrow(/duplicate items/);
+  }
+});
