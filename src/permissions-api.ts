@@ -9,7 +9,7 @@ import type {
   TokensHandle,
 } from "@windline/sdk";
 import { errorMessage } from "./errors";
-import { assertValidPermissionNode, nodeMatches } from "./permissions-match";
+import { assertValidPermissionNode, mintTokenPermissionNode, nodeMatches } from "./permissions-match";
 import { ROOT_USER_ID, type PermissionsStore } from "./permissions-store";
 import type { TokenManager } from "./tokens";
 
@@ -18,7 +18,6 @@ const { create, defineProperty, freeze, keys } = Object;
 export const PERMISSION_NODES = freeze({
   EDIT: "permissions.edit",
   USERS_MANAGE: "users.manage",
-  TOKENS_MINT: "tokens.mint",
   TOKENS_REVOKE: "tokens.revoke",
 } as const);
 
@@ -330,6 +329,7 @@ function createPermissionsHandle(
   return bindHandle<PermissionsHandle>({
     check,
     checkBoth,
+    mintTokenNode: (userId) => mintTokenPermissionNode(userId),
     getUser: (userId) => store.getUser(userId),
     listUsers: () => store.listUsers(),
     getGroup: (groupId) => store.getGroup(groupId),
@@ -445,14 +445,14 @@ function createTokensHandle(
 ): TokensHandle {
   const { tokens } = options;
   const { resolveActor, requireActorPermission, requireAccountAccess } = createAuthorization(options, plugin);
-  const { TOKENS_MINT, TOKENS_REVOKE } = PERMISSION_NODES;
+  const { TOKENS_REVOKE } = PERMISSION_NODES;
   const pluginName = plugin?.pluginName;
 
   return bindHandle<TokensHandle>({
     mint(input) {
       const { actor, userId, ttlMs, label } = input;
       const resolved = resolveActor(actor);
-      requireActorPermission(resolved, TOKENS_MINT, "minting a token");
+      requireActorPermission(resolved, mintTokenPermissionNode(userId), "minting a token");
       requireAccountAccess(resolved, userId, "minting a token");
       return tokens.mint({ userId, ttlMs, label });
     },

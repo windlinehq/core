@@ -7,7 +7,7 @@ import type {
   CoreUser,
   PermissionLists,
 } from "@windline/sdk";
-import { assertValidPermissionNode, evaluatePermission } from "./permissions-match";
+import { assertValidPermissionNode, evaluatePermission, mintTokenPermissionNode } from "./permissions-match";
 
 export const ROOT_USER_ID = "root";
 
@@ -259,6 +259,22 @@ export function openPermissionsStore(home: string): PermissionsStore {
     "allow",
   );
 
+  const USER_MINT_TOKEN_MIGRATION_VERSION = 1;
+  const versionRow = db.query("PRAGMA user_version").get() as { user_version: number } | null;
+  if ((versionRow?.user_version ?? 0) < USER_MINT_TOKEN_MIGRATION_VERSION) {
+    const backfill = db.transaction(() => {
+      const users = db.query("SELECT id FROM users").all() as { id: string }[];
+      const grant = db.query(
+        "INSERT OR IGNORE INTO user_permissions (user_id, node, effect) VALUES (?, ?, 'allow')",
+      );
+      for (const { id } of users) {
+        grant.run(id, mintTokenPermissionNode(id));
+      }
+      db.exec(`PRAGMA user_version = ${USER_MINT_TOKEN_MIGRATION_VERSION};`);
+    });
+    backfill();
+  }
+
   function requireUser(userId: string): void {
     const row = db.query("SELECT id FROM users WHERE id = ?").get(userId);
     if (!row) {
@@ -302,11 +318,17 @@ export function openPermissionsStore(home: string): PermissionsStore {
       }
       const createdAt = Date.now();
       const name = displayName ?? null;
-      db.query("INSERT INTO users (id, display_name, created_at) VALUES (?, ?, ?)").run(
-        id,
-        name,
-        createdAt,
-      );
+      const insertUserAndGrant = db.transaction(() => {
+        db.query("INSERT INTO users (id, display_name, created_at) VALUES (?, ?, ?)").run(
+          id,
+          name,
+          createdAt,
+        );
+        db.query(
+          "INSERT OR IGNORE INTO user_permissions (user_id, node, effect) VALUES (?, ?, 'allow')",
+        ).run(id, mintTokenPermissionNode(id));
+      });
+      insertUserAndGrant();
       return { id, displayName: name, createdAt };
     },
 

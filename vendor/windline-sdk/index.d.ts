@@ -149,6 +149,7 @@ export interface PermissionCheckBothResult {
 export interface PermissionsHandle {
   readonly check: (input: PermissionCheckInput) => PermissionCheckResult;
   readonly checkBoth: (input: PermissionCheckBothInput) => PermissionCheckBothResult;
+  readonly mintTokenNode: (userId: string) => string;
   readonly getUser: (userId: string) => CoreUser | null;
   readonly listUsers: () => CoreUser[];
   readonly createUser: (userId: string, options?: { displayName?: string; actor?: AdminActor }) => CoreUser;

@@ -6,7 +6,13 @@ export { DEFAULT_CHECK_TIMEOUT_MS } from "./events";
 export { ensureHome, ensurePluginDataDir, pluginDataDir, resolveHome } from "./home";
 export { CORE_LIFECYCLE_HOOKS, readPluginManifest } from "./manifest";
 export { PERMISSION_NODES } from "./permissions-api";
-export { isValidPermissionNode, nodeMatches } from "./permissions-match";
+export {
+  decodeUserIdSegment,
+  encodeUserIdSegment,
+  isValidPermissionNode,
+  mintTokenPermissionNode,
+  nodeMatches,
+} from "./permissions-match";
 export { coreDbPath, ROOT_USER_ID } from "./permissions-store";
 export { compileJsonSchema, validateJsonSchema } from "./schema";
 export type { CompiledJsonSchema, SchemaValidationResult } from "./schema";

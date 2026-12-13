@@ -91,7 +91,10 @@ test("persists SQLite permissions, tokens, and the signing key across restarts",
       expect(permissions.resolvePrincipal("plugin:agent")).toBe("member");
       expect(permissions.resolveAuthAttachment("oidc", "sub-member")).toBe("member");
       expect(permissions.listAuthAttachments("member")).toEqual([saved.attachment]);
-      expect(permissions.getUserPermissions("member")).toEqual({ allow: ["notes.read"], deny: ["tools.exec"] });
+      expect(permissions.getUserPermissions("member")).toEqual({
+        allow: ["authentication.member.mintToken", "notes.read"],
+        deny: ["tools.exec"],
+      });
       expect(permissions.getGroupPermissions("readers")).toEqual({ allow: ["tools.*"], deny: ["tools.delete"] });
       expect(permissions.check({ principal: "plugin:agent", permission: "tools.read" }).allowed).toBe(true);
       expect(permissions.check({ userId: "member", permission: "tools.exec" }).allowed).toBe(false);
@@ -205,7 +208,7 @@ test("gates plugin administration and limits editors to permissions they hold", 
       expect(() => p.createUser("unauthorized", { actor: { token: "wlt_invalid" } })).toThrow(/Invalid token/);
       expect(admin.getUser("unauthorized")).toBeNull();
       expect(admin.getGroup("unauthorized")).toBeNull();
-      expect(admin.getUserPermissions("member").allow).toEqual([]);
+      expect(admin.getUserPermissions("member").allow).toEqual(["authentication.member.mintToken"]);
 
       admin.attachPrincipal("plugin:editor", "editor");
       admin.grantUserPermission("editor", "permissions.edit");
@@ -217,7 +220,7 @@ test("gates plugin administration and limits editors to permissions they hold", 
 
       p.grantUserPermission("member", "tools.read");
       p.grantGroupPermission("readers", "tools.read");
-      expect(admin.getUserPermissions("member").allow).toEqual(["tools.read"]);
+      expect(admin.getUserPermissions("member").allow).toEqual(["authentication.member.mintToken", "tools.read"]);
       expect(admin.getGroupPermissions("readers").allow).toEqual(["tools.read"]);
       for (const action of [
         () => p.grantUserPermission("member", "tools.exec"),
@@ -230,7 +233,10 @@ test("gates plugin administration and limits editors to permissions they hold", 
       ]) {
         expect(action).toThrow(/missing "tools.exec"/);
       }
-      expect(admin.getUserPermissions("member")).toEqual({ allow: ["tools.read"], deny: ["tools.exec"] });
+      expect(admin.getUserPermissions("member")).toEqual({
+        allow: ["authentication.member.mintToken", "tools.read"],
+        deny: ["tools.exec"],
+      });
       expect(admin.getGroupPermissions("readers").allow).toEqual(["tools.read"]);
       expect(admin.getGroupPermissions("exec-denied").deny).toEqual(["tools.exec"]);
       expect(admin.getUserGroups("member")).toEqual(["exec-denied"]);
@@ -270,7 +276,7 @@ test("lets an attached auth provider provision a user and issue a login token", 
       permissions.createUser("oidc-service");
       permissions.attachPrincipal("plugin:oidc", "oidc-service");
       permissions.grantUserPermission("oidc-service", "users.manage");
-      permissions.grantUserPermission("oidc-service", "tokens.mint");
+      permissions.grantUserPermission("oidc-service", "authentication.*");
       const { scopes } = await pluginContext(client);
       const first = await scopes.call("auth@1", "oidc", "login", "sub-member") as MintedToken;
       const second = await scopes.call("auth@1", "oidc", "login", "sub-member") as MintedToken;
@@ -296,7 +302,7 @@ test("mints plugin tokens with bounded TTLs and supports self and admin revocati
       const { tokens } = await pluginContext(directory);
       for (const userId of ["issuer", "member", "revoker"]) p.createUser(userId);
       p.attachPrincipal("plugin:issuer", "issuer");
-      p.grantUserPermission("issuer", "tokens.mint");
+      p.grantUserPermission("issuer", "authentication.*");
       p.grantUserPermission("revoker", "tokens.revoke");
       const standard = tokens.mint({ userId: "member" });
       const custom = tokens.mint({ userId: "member", ttlMs: 5000 });
@@ -619,7 +625,7 @@ test("issuing credentials and attaching identities respect the actor's grants", 
       p.createUser("issuer");
       p.attachPrincipal("plugin:issuer", "issuer");
       p.grantUserPermission("issuer", "users.manage");
-      p.grantUserPermission("issuer", "tokens.mint");
+      p.grantUserPermission("issuer", "authentication.*");
       p.createUser("member");
       p.createGroup("editors");
       p.grantGroupPermission("editors", "permissions.edit");
@@ -632,7 +638,7 @@ test("issuing credentials and attaching identities respect the actor's grants", 
       expect(p.resolvePrincipal("plugin:client")).toBeNull();
       expect(p.resolveAuthAttachment("provider", "id")).toBeNull();
       const { token } = core.tokens.mint({ userId: "root" });
-      const actor = core.tokens.signDelegation({ token, plugin: "issuer", permissions: ["tokens.mint"] });
+      const actor = core.tokens.signDelegation({ token, plugin: "issuer", permissions: ["authentication.*"] });
       expect(() => tokens.mint({ userId: "root", actor })).toThrow(/missing "\*"/);
       p.grantUserPermission("issuer", "permissions.edit");
       expect(tokens.mint({ userId: "member" }).userId).toBe("member");
