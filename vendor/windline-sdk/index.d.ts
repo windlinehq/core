@@ -9,6 +9,9 @@ export interface ScopeMetadata {
 export const scopes: readonly Readonly<ScopeMetadata>[];
 
 export type ScopeRef = `${string}@${bigint}`;
+export type EventScopeRef = ScopeRef | "core";
+
+export type JsonSchema = Record<string, unknown>;
 
 export interface CallInfo {
   readonly caller: string;
@@ -21,11 +24,21 @@ export interface ScopeHandle {
   readonly as: (suffix: string) => ScopeHandle;
 }
 
-export interface EventEnvelope<Data = unknown> {
-  readonly scope: ScopeRef;
+export interface ScopesHandle {
+  readonly providers: (ref: ScopeRef) => string[];
+  readonly call: (ref: ScopeRef, providerName: string, method: string, ...args: unknown[]) => Promise<unknown>;
+  readonly as: (suffix: string) => ScopesHandle;
+}
+
+export interface EventEnvelope<Data = unknown, Scope extends EventScopeRef = EventScopeRef> {
+  readonly scope: Scope;
   readonly event: string;
   readonly emitter: string;
   readonly data: Data;
+}
+
+export interface EmitOptions {
+  readonly schema?: JsonSchema;
 }
 
 export interface EventCancel {
@@ -53,10 +66,160 @@ export interface EmitResult<Result = unknown> {
   readonly errors: readonly EventHookError[];
 }
 
+export type CheckHookDecision = void | { cancel: true; reason?: string };
+
 export interface EventHooks {
-  pre?: (envelope: EventEnvelope) => void | { cancel: true; reason?: string } |
-    Promise<void | { cancel: true; reason?: string }>;
+  edit?: (envelope: EventEnvelope) => void | Promise<void>;
+  check?: (envelope: EventEnvelope) => CheckHookDecision | Promise<CheckHookDecision>;
+  pre?: (envelope: EventEnvelope) => CheckHookDecision | Promise<CheckHookDecision>;
   end?: (end: EventEnd) => void | Promise<void>;
+}
+
+export type LifecycleSeverity = "fatal" | "minor";
+
+export interface PluginLifecycleEvent {
+  readonly plugin: string;
+  readonly scopes: readonly ScopeRef[];
+  readonly severity: LifecycleSeverity;
+  readonly reason: string;
+}
+
+export interface AdminActor {
+  readonly token?: string;
+  readonly delegation?: string;
+}
+
+export interface CoreUser {
+  readonly id: string;
+  readonly displayName: string | null;
+  readonly createdAt: number;
+}
+
+export interface CoreGroup {
+  readonly id: string;
+  readonly displayName: string | null;
+  readonly createdAt: number;
+}
+
+export interface AuthAttachment {
+  readonly userId: string;
+  readonly provider: string;
+  readonly externalId: string;
+  readonly createdAt: number;
+}
+
+export interface PermissionLists {
+  readonly allow: readonly string[];
+  readonly deny: readonly string[];
+}
+
+export interface PermissionCheckInput {
+  readonly permission: string;
+  readonly userId?: string;
+  readonly principal?: string;
+  readonly token?: string;
+  readonly delegation?: string;
+  readonly caller?: string;
+}
+
+export interface PermissionCheckResult {
+  readonly allowed: boolean;
+  readonly userId?: string;
+  readonly reason?: string;
+}
+
+export interface PermissionsHandle {
+  readonly check: (input: PermissionCheckInput) => PermissionCheckResult;
+  readonly getUser: (userId: string) => CoreUser | null;
+  readonly listUsers: () => CoreUser[];
+  readonly createUser: (userId: string, options?: { displayName?: string; actor?: AdminActor }) => CoreUser;
+  readonly deleteUser: (userId: string, actor?: AdminActor) => boolean;
+  readonly getGroup: (groupId: string) => CoreGroup | null;
+  readonly listGroups: () => CoreGroup[];
+  readonly createGroup: (groupId: string, options?: { displayName?: string; actor?: AdminActor }) => CoreGroup;
+  readonly deleteGroup: (groupId: string, actor?: AdminActor) => boolean;
+  readonly addUserToGroup: (userId: string, groupId: string, actor?: AdminActor) => void;
+  readonly removeUserFromGroup: (userId: string, groupId: string, actor?: AdminActor) => void;
+  readonly getUserGroups: (userId: string) => string[];
+  readonly attachPrincipal: (principal: string, userId: string, actor?: AdminActor) => void;
+  readonly detachPrincipal: (principal: string, actor?: AdminActor) => boolean;
+  readonly resolvePrincipal: (principal: string) => string | null;
+  readonly attachAuth: (userId: string, provider: string, externalId: string, actor?: AdminActor) => AuthAttachment;
+  readonly detachAuth: (provider: string, externalId: string, actor?: AdminActor) => boolean;
+  readonly resolveAuthAttachment: (provider: string, externalId: string) => string | null;
+  readonly listAuthAttachments: (userId: string) => AuthAttachment[];
+  readonly getUserPermissions: (userId: string) => PermissionLists;
+  readonly getGroupPermissions: (groupId: string) => PermissionLists;
+  readonly grantUserPermission: (userId: string, node: string, actor?: AdminActor) => void;
+  readonly revokeUserPermission: (userId: string, node: string, actor?: AdminActor) => void;
+  readonly denyUserPermission: (userId: string, node: string, actor?: AdminActor) => void;
+  readonly removeUserDeny: (userId: string, node: string, actor?: AdminActor) => void;
+  readonly grantGroupPermission: (groupId: string, node: string, actor?: AdminActor) => void;
+  readonly revokeGroupPermission: (groupId: string, node: string, actor?: AdminActor) => void;
+  readonly denyGroupPermission: (groupId: string, node: string, actor?: AdminActor) => void;
+  readonly removeGroupDeny: (groupId: string, node: string, actor?: AdminActor) => void;
+}
+
+export interface MintTokenInput {
+  readonly userId: string;
+  readonly ttlMs?: number;
+  readonly label?: string;
+  readonly actor?: AdminActor;
+}
+
+export interface MintedToken {
+  readonly tokenId: string;
+  readonly token: string;
+  readonly userId: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+export interface VerifiedToken {
+  readonly tokenId: string;
+  readonly userId: string;
+  readonly expiresAt: number | null;
+}
+
+export interface SignDelegationInput {
+  readonly token: string;
+  readonly plugin: string;
+  readonly permissions?: readonly string[];
+  readonly ttlMs?: number;
+}
+
+export interface SignedDelegation {
+  readonly id: string;
+  readonly delegation: string;
+  readonly userId: string;
+  readonly plugin: string;
+  readonly permissions?: readonly string[];
+  readonly issuedAt: number;
+  readonly expiresAt: number;
+}
+
+export interface VerifyDelegationOptions {
+  readonly expectedCaller?: string;
+  readonly expectedPlugin?: string;
+  readonly requireCallerMatch?: boolean;
+}
+
+export interface VerifiedDelegation {
+  readonly id: string;
+  readonly userId: string;
+  readonly plugin: string;
+  readonly permissions?: readonly string[];
+  readonly issuedAt: number;
+  readonly expiresAt: number;
+}
+
+export interface TokensHandle {
+  readonly mint: (input: MintTokenInput) => MintedToken;
+  readonly verify: (token: string) => VerifiedToken;
+  readonly revoke: (tokenOrId: string, actor?: AdminActor) => boolean;
+  readonly signDelegation: (input: SignDelegationInput) => SignedDelegation;
+  readonly verifyDelegation: (delegation: string, options?: VerifyDelegationOptions) => VerifiedDelegation;
+  readonly revokeDelegation: (delegationId: string, actor?: AdminActor) => boolean;
 }
 
 export interface PluginManifest {
@@ -76,24 +239,37 @@ export interface ConfigRecord {
   readonly [key: string]: ConfigValue | undefined;
 }
 
+export interface PluginRunInvocation {
+  readonly args: readonly string[];
+  readonly userId: string;
+  readonly token: string;
+  readonly context: PluginContext;
+}
+
 export interface PluginContext {
   name: string;
   dataDir: string;
   missingWantedScopes: ScopeRef[];
   readonly config: ConfigRecord;
+  readonly scopes: ScopesHandle;
+  readonly permissions: PermissionsHandle;
+  readonly tokens: TokensHandle;
   log(message: string): void;
   scope(ref: ScopeRef): ScopeHandle;
   emit<Data, Result = undefined>(
     ref: ScopeRef,
     event: string,
     data: Data,
-    run?: (envelope: EventEnvelope<Data>) => Result | Promise<Result>,
+    run?: (envelope: EventEnvelope<Data, ScopeRef>) => Result | Promise<Result>,
+    options?: EmitOptions,
   ): Promise<EmitResult<Result>>;
 }
 
 export interface PluginDefinition {
   init(context: PluginContext): void | Promise<void>;
   unload?(): void | Promise<void>;
+  run?(invocation: PluginRunInvocation): void | number | Promise<void | number>;
   scopes?: Partial<Record<ScopeRef, ScopeImplementation>>;
   hooks?: Record<string, EventHooks>;
+  eventSchemas?: Record<string, JsonSchema>;
 }

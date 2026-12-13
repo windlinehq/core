@@ -60,8 +60,16 @@ test("exports an immutable SDK scope catalog", () => {
   expect(Object.isFrozen(scopes)).toBe(true);
   expect(scopes.every(Object.isFrozen)).toBe(true);
   expect(Reflect.set(scopes[0], "name", "changed")).toBe(false);
-  expect(Reflect.set(scopes, "2", { name: "changed", version: 1, cardinality: "multiple" })).toBe(false);
-  expect(scopes.map(({ name }) => name)).toEqual(["agent", "context"]);
+  expect(Reflect.set(scopes, "7", { name: "changed", version: 1, cardinality: "multiple" })).toBe(false);
+  expect(scopes).toEqual([
+    { name: "agent", version: 1, cardinality: "single" },
+    { name: "context", version: 1, cardinality: "single" },
+    { name: "triggers", version: 1, cardinality: "single" },
+    { name: "auth", version: 1, cardinality: "multiple" },
+    { name: "inference", version: 1, cardinality: "multiple" },
+    { name: "tools", version: 1, cardinality: "multiple" },
+    { name: "secret", version: 1, cardinality: "multiple" },
+  ]);
 });
 
 test.each([
