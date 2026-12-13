@@ -311,7 +311,8 @@ test("mints plugin tokens with bounded TTLs and supports self and admin revocati
 
       const self = tokens.mint({ userId: "alice" });
       const removedByAdmin = tokens.mint({ userId: "alice" });
-      const admin = tokens.mint({ userId: "revoker" });
+      expect(() => tokens.mint({ userId: "revoker" })).toThrow(/missing "tokens.revoke"/);
+      const admin = core.tokens.mint({ userId: "revoker" });
       expect(() => tokens.revoke(self.tokenId, { token: "wlt_invalid" })).toThrow(/Invalid token/);
       expect(() => tokens.revoke(admin.tokenId, { token: self.token })).toThrow(/missing "tokens.revoke"/);
       expect(tokens.revoke(self.tokenId, { token: self.token })).toBe(true);
@@ -604,6 +605,36 @@ test("checks require consistent identities, an audience and all parent caller pe
       p.attachPrincipal("plugin:agent", "restricted");
       expect(plugin.permissions.check({ permission, token }).allowed).toBe(false);
       expect(plugin.permissions.check({ permission, token, caller: "" }).allowed).toBe(false);
+    });
+  });
+});
+
+test("issuing credentials and attaching identities respect the actor's grants", async () => {
+  await withTempHome(async (home) => {
+    const directory = await writePlugin(home, "issuer", {}, contextPlugin);
+    await withCore({ home }, async (core) => {
+      const { permissions: p } = core;
+      const { permissions, tokens } = await pluginContext(directory);
+      p.createUser("issuer");
+      p.attachPrincipal("plugin:issuer", "issuer");
+      p.grantUserPermission("issuer", "users.manage");
+      p.grantUserPermission("issuer", "tokens.mint");
+      p.createUser("member");
+      p.createGroup("editors");
+      p.grantGroupPermission("editors", "permissions.edit");
+      p.addUserToGroup("member", "editors");
+      for (const userId of ["root", "member"]) {
+        expect(() => tokens.mint({ userId })).toThrow(/Permission denied/);
+        expect(() => permissions.attachPrincipal("plugin:client", userId)).toThrow(/Permission denied/);
+        expect(() => permissions.attachAuth(userId, "provider", "id")).toThrow(/Permission denied/);
+      }
+      expect(p.resolvePrincipal("plugin:client")).toBeNull();
+      expect(p.resolveAuthAttachment("provider", "id")).toBeNull();
+      const { token } = core.tokens.mint({ userId: "root" });
+      const actor = core.tokens.signDelegation({ token, plugin: "issuer", permissions: ["tokens.mint"] });
+      expect(() => tokens.mint({ userId: "root", actor })).toThrow(/missing "\*"/);
+      p.grantUserPermission("issuer", "permissions.edit");
+      expect(tokens.mint({ userId: "member" }).userId).toBe("member");
     });
   });
 });

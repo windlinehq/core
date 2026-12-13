@@ -128,6 +128,18 @@ function createAuthorization(
     }
   }
 
+  function requireAccountAccess(actor: ResolvedActor, userId: string, action: string): void {
+    // A login or identity attachment gives access to the account's full grants.
+    if (userId === ROOT_USER_ID) return requireActorPermission(actor, "*", action);
+    if (userId === actor.userId && !actor.callerPrincipal && !actor.subset) return;
+    const { allow, deny } = store.getEffectiveLists(userId);
+    for (const node of allow) {
+      if (!deny.some((pattern) => nodeMatches(pattern, node))) {
+        requireActorPermission(actor, node, action);
+      }
+    }
+  }
+
   function check(input: PermissionCheckInput): PermissionCheckResult {
     const { permission, delegation, token, principal: targetPrincipal, userId, caller } = input;
     assertValidPermissionNode(permission);
@@ -209,7 +221,7 @@ function createAuthorization(
     throw new Error("Permission check requires one of delegation, token, principal, or userId.");
   }
 
-  return { resolveActor, requireActorPermission, check };
+  return { resolveActor, requireActorPermission, requireAccountAccess, check };
 }
 
 function createPermissionsHandle(
@@ -218,7 +230,7 @@ function createPermissionsHandle(
   plugin?: PluginOptions,
 ): PermissionsHandle {
   const { store } = options;
-  const { resolveActor, requireActorPermission, check } = createAuthorization(options, plugin);
+  const { resolveActor, requireActorPermission, requireAccountAccess, check } = createAuthorization(options, plugin);
   const { EDIT, USERS_MANAGE } = PERMISSION_NODES;
 
   function authorize(actor: AdminActor | undefined, node: string, action: string): ResolvedActor {
@@ -260,7 +272,8 @@ function createPermissionsHandle(
       return store.deleteUser(userId);
     },
     attachPrincipal(principal, userId, actor) {
-      authorize(actor, USERS_MANAGE, "attaching a principal");
+      const action = "attaching a principal";
+      requireAccountAccess(authorize(actor, USERS_MANAGE, action), userId, action);
       store.attachPrincipal(principal, userId);
     },
     detachPrincipal(principal, actor) {
@@ -268,7 +281,8 @@ function createPermissionsHandle(
       return store.detachPrincipal(principal);
     },
     attachAuth(userId, provider, externalId, actor) {
-      authorize(actor, USERS_MANAGE, "attaching an auth identity");
+      const action = "attaching an auth identity";
+      requireAccountAccess(authorize(actor, USERS_MANAGE, action), userId, action);
       return store.attachAuth(userId, provider, externalId);
     },
     detachAuth(provider, externalId, actor) {
@@ -352,14 +366,17 @@ function createTokensHandle(
   plugin?: PluginOptions,
 ): TokensHandle {
   const { tokens } = options;
-  const { resolveActor, requireActorPermission } = createAuthorization(options, plugin);
+  const { resolveActor, requireActorPermission, requireAccountAccess } = createAuthorization(options, plugin);
   const { TOKENS_MINT, TOKENS_REVOKE } = PERMISSION_NODES;
   const pluginName = plugin?.pluginName;
 
   return bindHandle<TokensHandle>({
     mint(input) {
-      requireActorPermission(resolveActor(input.actor), TOKENS_MINT, "minting a token");
-      return tokens.mint({ userId: input.userId, ttlMs: input.ttlMs, label: input.label });
+      const { actor, userId, ttlMs, label } = input;
+      const resolved = resolveActor(actor);
+      requireActorPermission(resolved, TOKENS_MINT, "minting a token");
+      requireAccountAccess(resolved, userId, "minting a token");
+      return tokens.mint({ userId, ttlMs, label });
     },
     verify: (token) => tokens.verify(token),
     revoke(tokenOrId, actor) {

@@ -203,7 +203,9 @@ directory.
 - Admin mutations on `context.permissions` and `context.tokens` are gated by
   permission nodes (`permissions.edit`, `users.manage`, `tokens.mint`,
   `tokens.revoke`) and enforce grant-only-what-you-hold, including group edits,
-  membership changes, and removing denies.
+  membership changes, and removing denies. Issuing a login or attaching an
+  identity also requires the target account's grants, including group grants.
+  Access to the root account requires `*`.
 - Opaque random login tokens (`wlt_...`) are stored as SHA-256 hashes with
   configurable default (24 hours) and maximum (30 days) TTLs and manual
   revocation.
