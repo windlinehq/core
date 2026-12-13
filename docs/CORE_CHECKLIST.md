@@ -1,127 +1,104 @@
 # Windline Core: Build Checklist (v2)
 
-Core-only build order for `windlinehq/core`. Derived from [ARCHITECTURE.md](./ARCHITECTURE.md).
+Core-only build checklist for `windlinehq/core`. Derived from [ARCHITECTURE.md](./ARCHITECTURE.md).
 
-**Runtime:** Bun + TypeScript.
+Runtime: Bun + TypeScript.
 
-**Guiding principle:** *Core is a plugin core, nothing more.* Scopes are defined in the SDK (`@windline/sdk`, the only thing published to npm). Events are carried by core, which never reads their contents. Plugins own their data; config is the one exception.
-
-**Legend:**
-- **(Open #n)** means the item depends on an open question or an unadopted proposal. See [Open questions that affect this checklist](#open-questions-that-affect-this-checklist). Build the smallest version that doesn't lock in an answer.
-- **Proposal** items are not decisions yet. Don't build them as if they were.
-
----
+Guiding principle: core is a plugin core. Scopes are defined in `@windline/sdk`.
+Events are carried by core. Plugins own their data; core owns `config.toml`
+and the core permissions SQLite database in the Windline data directory.
 
 ## 0. Repo setup
 
-- [x] **Bun + TypeScript project** in `windlinehq/core`. *Acceptance:* `bun install` and `bun test` run clean on an empty test suite.
-- [x] **Depend on `@windline/sdk` for scope shapes**, don't redefine them in core. *Acceptance:* core imports scope metadata types from the SDK; no scope definitions live in core.
+- [x] Bun + TypeScript project in `windlinehq/core`.
+- [x] Depend on `@windline/sdk` for scope shapes and catalog metadata.
 
-## 1. The `~/.windline` home
+## 1. The Windline home
 
-- [x] **Resolve the Windline home** (default `~/.windline`, overridable for tests). *Acceptance:* core and the CLI use one home path; `/opt/windline` is not used anywhere.
-- [x] **Lay out the home as self-contained:** `core/`, `plugins/`, plus data. *Acceptance:* a fresh agent instance is a fresh home; copying the folder backs it up, deleting it leaves nothing elsewhere.
-- [x] **Decide where `config.toml` and plugin data live** inside the home. *Acceptance:* the layout is documented and core creates the missing directories on first boot.
-- [x] **Give each plugin its own data directory** under the home, and never read or write it from core. *Acceptance:* plugin data is reachable only through the plugin that owns it.
+- [x] Resolve the Windline home (default user `.windline` folder, overridable via `WINDLINE_HOME` or `home` option).
+- [x] Lay out the home as self-contained: `core/`, `plugins/`, `data/`, and `config.toml`.
+- [x] Document the home layout and create missing directories on first boot.
+- [x] Give each plugin its own `data/<plugin>/` directory and never read or write inside it from core.
 
 ## 2. Plugin loading and manifest
 
-- [x] **Define the plugin manifest format** (name, entry point, provided scopes with versions, required/wanted scopes, hooks, requested permissions, config schema). *Acceptance:* the manifest is parsed and validated, and a bad manifest gives a clear error.
-- [x] **Load Bun TypeScript plugins in core's process.** *Acceptance:* a plugin in `~/.windline/plugins/<name>` is imported and initialized by core.
-- [x] **Check manifests before loading.** *Acceptance:* a plugin with a missing entry point or invalid scope declarations is rejected and logged, and core keeps running.
-- [x] **Create each plugin's data directory** with `ensurePluginDataDir` when the plugin is installed or registered. *Acceptance:* `data/<plugin>` exists after the plugin is installed or registered, and core never reads or writes inside it.
-- [x] **Let one plugin provide any number of scopes.** *Acceptance:* a plugin declaring two scopes is registered as the provider of both, as long as cardinality allows.
-- [x] **Support `require` and `want` dependencies.** *Acceptance:* a plugin whose *required* scope has no provider doesn't start; a plugin missing a *wanted* scope starts and degrades.
-- [ ] **Let core grant a newly installed plugin the permissions its manifest asks for** (recorded through the `iam` scope, not stored by core). *Acceptance:* manifest-requested grants show up for that plugin's principal. **(Open #8)**
+- [x] Define and validate the plugin manifest format (name, entry point, provided scopes, required/wanted scopes, hooks including built-in `core:*` lifecycle hooks, requested permissions, JSON Schema 2020-12 config schema).
+- [x] Load Bun TypeScript plugins in core's process.
+- [x] Check manifests before loading and keep starting valid plugins when one fails.
+- [x] Create each plugin's data directory with `ensurePluginDataDir` when registered or installed.
+- [x] Let one plugin provide any number of scopes when cardinality allows.
+- [x] Support `require` and `want` dependencies.
+- [ ] Auto-grant manifest-declared permissions at install or startup (not built; manifest `permissions` remain stored metadata).
 
-## 3. Scope registry and matching
+## 3. Scope registry and multi-provider addressing
 
-- [x] **Build the scope registry:** providers and consumers keyed by scope name and version (`agent@1`). *Acceptance:* core can list providers and consumers for any scope.
-- [x] **Read scope metadata, including cardinality, before loading a provider.** *Acceptance:* cardinality comes from SDK metadata and is checked before the provider initializes.
-- [ ] **Enforce cardinality.** *Acceptance:* with a single-provider scope like `agent`, a second provider is disabled (not loaded). If priority or ordering can't pick one provider, boot fails with an error naming both. **(Open: how provider priority/order is declared isn't specified.)**
-- [x] **Wire consumers to providers.** *Acceptance:* a consumer that requires a scope gets a handle to the provider, and calls go through core's dispatch.
-- [x] **Support scope versions and the adapter pattern.** *Acceptance:* a provider serving `agent@2` can also serve `agent@1` through its own internal adapter class, with no extra scope hop in core.
+- [x] Build the scope registry keyed by exact scope name and version (`agent@1`).
+- [x] Read scope metadata and cardinality from `@windline/sdk` (`agent@1`, `context@1`, `triggers@1` single; `auth@1`, `inference@1`, `tools@1`, `secret@1` multiple; unlisted scopes default to single).
+- [x] Reject conflicting providers for single-provider scopes before any import or init, while allowing multiple active providers for multi-provider scopes.
+- [x] Wire consumers to providers for single-provider scopes (`context.scope(ref).call(...)`) and named multi-provider addressing (`context.scopes.providers(ref)` stably sorted by name and `context.scopes.call(ref, providerName, method, ...args)`).
+- [x] Reject calling a multi-provider scope without a provider name or calling an unstarted provider.
+- [x] Support scope versions and the adapter pattern from a single provider.
 
 ## 4. Caller identity stamping
 
-- [x] **Stamp the caller on every cross-plugin call and event.** *Acceptance:* the receiving scope sees the caller's principal (for example `plugin:windline-github`).
-- [x] **Make the stamp unforgeable.** *Acceptance:* a plugin can't set or change the caller identity on a call it makes. This is what the `secret` scope's creator table relies on.
-- [x] **Keep nested principal strings intact** (for example `plugin:windline-github:<username>`). *Acceptance:* core passes nested principals through without parsing or flattening them.
+- [x] Stamp the caller on every cross-plugin call and event (`plugin:<name>`).
+- [x] Make the stamp unforgeable with captured builtins and frozen null-prototype objects.
+- [x] Keep nested principal strings intact through `.as(suffix)` on both `ScopeHandle` and `ScopesHandle`.
 
-## 5. Events and hooks
+## 5. Events, Q15 pre-hook pipeline, and schema validation
 
-- [x] **Build the event bus with opaque envelopes.** *Acceptance:* core routes events by scope and event name and never inspects or changes payload fields itself.
-- [x] **Let the scope owner (provider) emit its events.** *Acceptance:* only the provider of a scope can emit that scope's events through core.
-- [x] **Support pre, run and end stages.** *Acceptance:* an event with hooks goes through pre, then run, then end.
-- [x] **Run all pre hooks concurrently, with no priority ordering.** *Acceptance:* pre hooks start together, and results don't depend on registration order.
-- [ ] **Let pre hooks edit the event through a change log.** *Acceptance:* edits are appended over the original data; run gets the final data plus history; end can see who changed what.
-- [x] **Make any cancel win (the `PreToolRun` case).** *Acceptance:* if any pre hook cancels, run is skipped and end is told it was cancelled; other pre hooks still finish, but their edits are moot.
+- [x] Build the event bus with frozen envelopes routed by scope ref and event name.
+- [x] Restrict scope event emission to started providers of that exact ref.
+- [x] Split the pre stage into concurrent `edit` and `check` hooks with no plugin ordering, keeping `run` and `end` stages.
+- [x] Give each `edit` hook an isolated `structuredClone` draft, compute structural diffs against the original snapshot, ignore no-op writes, merge disjoint edits, and reject same-path, ancestor/descendant, atomic-array, and authority-field (`caller`, `ownerUserId`, `delegation`) mutations.
+- [x] Validate merged event payloads against declared JSON Schema 2020-12 schemas (`PluginDefinition.eventSchemas` or per-emit `options.schema`).
+- [x] Defensively copy and deep-freeze the approved payload before running concurrent `check` hooks and `run`.
+- [x] Fail closed when a `check` hook returns cancel, throws, or exceeds the configurable `checkTimeoutMs` (default 30 seconds).
+- [x] Make any cancel skip `run` while `end` hooks still run with cancellation details.
 
-## 6. Lifecycle and crashes
+## 6. Lifecycle, crashes, and built-in events
 
-- [x] **Implement `load → ready → unload`, restart-only.** *Acceptance:* plugins start and stop cleanly, and applying plugin changes means restarting. **(Open #1)**
-- [ ] **Implement refresh:** when a plugin is added or removed, notify the other plugins so they can update anything that expects it or its scope. *Acceptance:* remaining plugins get a refresh notification naming what changed. **(Open #1)**
-- [x] **Survive a plugin crash.** *Acceptance:* an unhandled error in one plugin doesn't kill core.
-- [x] **Take down dependents of a crashed sole provider.** *Acceptance:* if the sole provider of a scope crashes, plugins that *require* that scope are taken down, and plugins that only *want* it keep running. **(Open #2)**
+- [x] Implement restart-only load, ready, and unload lifecycle with `core.stop()` unloading in reverse start order and `core.unload(name, reason?)` for clean single-plugin unload.
+- [ ] Implement hot refresh notifications for live plugin add/remove without restart.
+- [x] Survive plugin crashes and take down required dependents transitively while keeping wanted consumers running.
+- [x] Emit built-in lifecycle events `core:PluginKIA`, `core:PluginMIA`, and `core:PluginUnloaded` with `{ plugin, scopes, severity: "fatal" | "minor", reason }`.
+- [x] Expose `core.mia(name, reason)` and optional `scopeCallTimeoutMs` automatic MIA detection.
 
-## 7. Config (`config.toml`) and logger
+## 7. Config (`config.toml`), schema validation, and logger
 
-- [x] **Own one `config.toml`** (core and the CLI). *Acceptance:* there is a single config file in the home, with one slice per plugin.
-- [x] **Hand each plugin its own config slice.** *Acceptance:* a plugin gets only its slice, and core never treats other plugin state as config.
-- [ ] **Validate slices against each plugin's config schema at boot.** *Acceptance:* an invalid slice is reported with the plugin name and the offending key; a valid one passes.
-- [x] **Expose schemas so agents can see what's editable.** *Acceptance:* the schema for every loaded plugin is readable through core or the CLI.
-- [x] **Provide a logger as a shared utility**, the same way config is. *Acceptance:* each plugin gets a logger, and lines identify the plugin.
-- [ ] **(Proposal)** Tag log lines with the acting principal (for example `plugin:windline-github:alice did X`). *Acceptance:* if adopted, every line carries the stamped caller. **(Open #10)**
+- [x] Own one `config.toml` per home and hand each plugin a deep-frozen copy of only its slice.
+- [x] Validate plugin config slices against declared JSON Schema 2020-12 schemas at boot and in `windline config validate`.
+- [x] Expose declared config schemas through `core.schemas()` and `windline schema`.
+- [x] Provide a bound plugin logger that escapes control characters.
+- [ ] Principal log tagging on plugin log lines (not built).
 
-## 8. Principals, IAM and the approval queue: core's boundary
+## 8. Users, groups, permissions, tokens, and signed delegations
 
-IAM is a plugin scope. Core carries the call and the caller identity only. These items are about the boundary, so core doesn't grow permission logic.
-
-- [x] **Core has no permission logic and no permissions table.** *Acceptance:* no grant, deny or approval code lives in core.
-- [x] **Permission asks and checks route to the `iam` scope** with the stamped caller. *Acceptance:* a call to `iam` arrives with the right caller identity, and core doesn't interpret the result.
-- [x] **Plugins are principals** (`plugin:<name>`), nested arbitrarily deep. *Acceptance:* core's stamping uses this format.
-
-The `iam` plugin itself (not core) owns these. They're listed so the boundary is clear, and they are **not** core build items:
-- Human principals (`channel:handle`), linked into a person (name TBD), and service accounts.
-- The hard parent cap: effective permissions = intersection down the whole chain.
-- Dotted-path permissions defined in scopes, with resource segments and wildcards.
-- The approval queue: first unauthorized attempt returns pending; denied calls fail as no-permission; requests widen in place; the owner approves from the CLI; a parent can approve its children's requests if it holds the permission.
+- [x] Store users, groups (no nesting), principal attachments, auth attachments with unique `(provider, externalId)`, allow/deny permission lists, hashed tokens, and revoked delegations in `bun:sqlite` (`data/core.sqlite`).
+- [x] Provide the hardcoded `root` user that always holds `*`, can never be denied or deleted, and can attach to `auth@1` providers.
+- [x] Support LuckPerms-style trailing `.*` wildcards and bare `*`, rejecting mid-path wildcards and malformed nodes, with deny-always-wins across user and groups.
+- [x] Enforce `permissions.edit` and grant-only-what-you-hold for user/group grants, group memberships, and deny removal, plus `users.manage`, `tokens.mint`, and `tokens.revoke`.
+- [x] Mint, verify, and manually revoke SHA-256 hashed opaque login tokens with configurable default and maximum TTLs and no refresh tokens.
+- [x] Mint and persist `root`'s long-lived CLI token (`data/root-cli.token`, mode `0o600`) and pass it directly in `windline plugin run`.
+- [x] Sign and verify Ed25519 delegations (`data/core-delegation.key`, mode `0o600`) requiring a valid user token to sign, checking signature, expiry, revocation, and delegated plugin/caller match.
+- [x] Expose `context.permissions` and `context.tokens` with cross-plugin checks considering both the verified user and the calling plugin principal.
 
 ## 9. CLI (`windline`)
 
-- [ ] **Build the `windline` CLI, near-embedded in core.** *Acceptance:* the CLI edits files in the home (and uses git) and talks to core; it has no separate state.
-- [ ] **`windline plugin install <github url>`** installs a plugin from a GitHub URL into `~/.windline/plugins/`. *Acceptance:* after install, the plugin's manifest is checked and it's loaded on the next start (or refresh). **(Open #3)**
-- [x] **Plugins are not on npm.** *Acceptance:* there is no npm-based plugin install path; only `@windline/sdk` is on npm.
-- [ ] **CLI commands for config** (read/edit slices, validate). *Acceptance:* an agent can configure Windline by editing `config.toml` or through the CLI.
-- [ ] **CLI commands for the approval queue** call the `iam` scope. *Acceptance:* the owner can list and approve or deny pending requests from the CLI. (Lives in the CLI; logic in `iam`.)
-- [ ] **`install.sh` targets `~/.windline`.** *Acceptance:* a fresh install puts core and the CLI in the home and nothing in `/opt`. **(Open #3)**
+- [x] Build the `windline` CLI embedded in core (`home`, `config path/show/validate/set/unset`, `plugin list/install/run`, `schema`, `--help`).
+- [x] Support `windline plugin install <source>` from GitHub URLs (with stall detection and TTY spinner) without npm.
+- [x] Support `windline plugin run <plugin> [args...]` passing `root`'s long-lived CLI token directly.
+- [ ] Build `install.sh` targeting the Windline home directory.
 
 ## 10. Testing
 
-- [x] **Test with `bun test` against a real core.** *Acceptance:* no mock or fake core exists in the repo.
-- [x] **Give each test its own temporary home.** *Acceptance:* tests run in parallel without sharing `~/.windline`.
-- [ ] **Cover the core rules with tests:** cardinality conflict (disable versus boot failure), require versus want, unforgeable caller stamp, concurrent pre hooks with change log, any-cancel-wins with end awareness, crash of a sole provider, and config slice validation. *Acceptance:* each rule has at least one passing test using real plugins loaded by a real core.
-- [x] **Use the PR-review flow as an integration test** with stub plugins that speak the scopes. *Acceptance:* a wake-up flows from a GitHub-like plugin through the agent scope to an inference-like plugin, and a safety plugin can cancel a `PreToolRun`.
+- [x] Test with `bun test` against a real core in isolated temporary homes.
+- [x] Cover single and multi-provider cardinality, named scope calls, unforgeable caller stamps, Q15 concurrent edit/check/schema/freeze/timeout, lifecycle events and severity, SQLite permissions, deny-wins, root invariants, grant-only-what-you-hold, tokens, signed delegations, CLI root token run, and config schema validation.
+- [x] Keep the PR-review integration test passing with stub plugins.
 
-## 11. Explicitly out of core (don't build here)
+## 11. Explicitly out of core
 
 - HTTP and external APIs (`windline-api`), networking between installs (`windline-http`).
-- Session, message and run storage (owned by the agent plugin).
-- Scheduling (a cron plugin), channels (plain plugins), UI (an optional plugin).
-- Agent, context, inference and tool behavior (plugins talking over SDK scopes).
-
----
-
-## Open questions that affect this checklist
-
-Numbered as in [ARCHITECTURE.md §16](./ARCHITECTURE.md#16-open-questions).
-
-1. **Hot reload.** Is hot reload wanted, or is v2 restart-only? The lifecycle `load → ready → reload → unload` (restart-only first) was a proposal. Affects section 6.
-2. **Crash and hang handling.** How crashes and hangs of in-process plugins are isolated, and what core does about a hung plugin. Affects section 6.
-3. **Install script and the home folder.** How `install.sh` and `windline plugin install` target `~/.windline`. The layout under the home is decided: `config.toml` is at the home root and is created empty if missing, and each plugin gets `data/<plugin>/`. Affects section 9.
-8. **Permission details.** Wildcard semantics (single segment versus `**`), approve-once versus approve-always, and the exact request-merge rule are proposals. Affects the manifest-grant item in section 2 (owned by `iam`).
-10. **Principal log tagging.** Whether log lines are tagged with the acting principal (proposal). Affects section 7.
-
-Not numbered above: **how provider priority/order is declared** when cardinality allows only one provider. The doc says boot fails "if priority or ordering cannot pick a single provider", but doesn't say where that priority comes from. Affects section 3.
-
-Doc open questions that don't touch core: #4 UI scope shape, #5 data portability on provider swap, #6 native tools in harnesses, #7 SDK helpers, #9 name for linked principals, #11 service account definition, #12 vouching semantics, #13 presets.
+- Authentication methods, passwords, OAuth/OIDC flows (`auth@1` provider plugins).
+- Session, message, and run storage (owned by the `agent@1` plugin).
+- Scheduling (`triggers@1`), channels, UI, context, inference, tools, and secret providers.

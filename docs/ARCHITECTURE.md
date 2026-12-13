@@ -1,13 +1,5 @@
 # Windline v2 Architecture
 
-> **Status:** Draft (Dec 4–6, 2026).
-> **Conventions used in this doc:**
-> - **Decision** means the maintainer decided it.
-> - **Proposal** means it was suggested during design and not yet adopted. Proposals are not part of the design until confirmed.
-> - **Open** means unresolved. All open items are collected in [Open Questions](#16-open-questions).
-
----
-
 ## Contents
 
 1. [Vision and principles](#1-vision-and-principles)
@@ -17,7 +9,7 @@
 5. [The agent scope and windline-agent](#5-the-agent-scope-and-windline-agent)
 6. [Context](#6-context)
 7. [Channels](#7-channels)
-8. [IAM: principals and permissions](#8-iam-principals-and-permissions)
+8. [Users, groups, permissions, tokens, and delegations](#8-users-groups-permissions-tokens-and-delegations)
 9. [Trust model](#9-trust-model)
 10. [UI](#10-ui)
 11. [Install and filesystem layout](#11-install-and-filesystem-layout)
@@ -26,8 +18,6 @@
 14. [Testing](#14-testing)
 15. [Example flow: a PR review agent](#15-example-flow-a-pr-review-agent)
 16. [Open Questions](#16-open-questions)
-
----
 
 ## 1. Vision and principles
 
@@ -81,60 +71,49 @@ flowchart TB
 
 ### What core does
 
-The core list was proposed during design and has had no objection. Treat it as the working list, not a signed-off one.
-
-- **Loads plugins** and checks their manifests.
-- **Matches scopes.** It reads each scope's metadata (including cardinality) before loading a provider, and wires consumers to providers.
-- **Stamps the caller's identity** on every call. Scopes expose the caller's name, and the secrets design (see [Scopes](#3-scopes)) depends on this identity being unforgeable.
-- **Carries events** (the event bus with pre/run/end hooks and cancel). Payloads are opaque to core.
-- **Runs the plugin lifecycle** (see below).
-- **Hands plugins shared utilities:** configuration and a logger.
-
-Nothing else.
+- Loads plugins, validates manifests, and validates plugin config slices against declared JSON Schema 2020-12 schemas.
+- Matches scopes using SDK cardinality metadata, supporting both single-provider and named multi-provider addressing.
+- Stamps the caller principal (`plugin:<name>` and nested `.as(...)` suffixes) on every scope call and event.
+- Carries events through the Q15 pre-hook pipeline (`edit` then `check`, with structural diff/merge, conflict rejection, JSON Schema 2020-12 validation, deep freeze, and configurable check timeout), followed by `run` and `end`.
+- Runs the plugin lifecycle and emits built-in `core:PluginKIA`, `core:PluginMIA`, and `core:PluginUnloaded` events carrying `"fatal"` or `"minor"` severity.
+- Owns users, groups, principal attachments, auth attachments, allow/deny permission lists, hashed login tokens, and Ed25519 signed delegations in a SQLite database inside the Windline data directory.
+- Hands plugins shared utilities: isolated configuration slices and a bound logger.
 
 ### What core explicitly does not do
 
-- **No HTTP.** External APIs are plugins (for example `windline-api`).
-- **No networking.** Core knows nothing about networking, and there is no install-to-install protocol (see [Networking](#13-networking-between-installs)).
-- **No session storage.** Core never touches session rows. The agent plugin owns them.
-- **No knowledge of event contents.** It knows what an event is and passes it along.
-- **No scheduling, no channels, no UI.** These are plugins.
-- **No permission logic.** Core carries the call and the caller identity. The `iam` scope is the source of truth for permissions.
+- No HTTP or external APIs. Those are plugins (for example `windline-api`).
+- No networking or install-to-install protocol.
+- No authentication methods, passwords, OAuth/OIDC flows, or external directories. Authentication stays outside core in `auth@1` provider plugins.
+- No session, message, or run storage. The `agent@1` plugin owns those.
+- No scheduling, channels, or UI. Those are plugins.
 
 ### Lifecycle
 
-The lifecycle step is called **refresh**, not "reload". When a plugin is added or removed, core notifies the other plugins so they can update anything that expects a particular plugin or scope to exist.
+Plugins start in dependency order (providers before required consumers, ties by plugin name) and unload in reverse start order on `core.stop()`. Core also supports clean single-plugin unload via `core.unload(name, reason?)`. Applying plugin file changes uses restart-only lifecycle.
 
-> **Proposal:** The lifecycle is `load → ready → reload → unload`, with v2 shipping **restart-only** (no hot reload) first.
-> **Open:** Whether hot reload is wanted at all. It is described as desirable but hard, because scopes initialize once. See [Open Questions](#16-open-questions).
+### Crashes and built-in lifecycle events
 
-### Crashes
+Core survives plugin crashes. When `core.crash(name, reason)` runs, core removes the plugin, revokes its handles, unloads it, and transitively takes down plugins that require any scope that lost its last active provider. Plugins that only want a lost scope keep running.
 
-**Decision:** Core tries to survive a plugin crash. If the crashed plugin is the sole provider of a scope, plugins that *require* that scope can be taken down with it.
+Core emits three built-in lifecycle events with payload `{ plugin, scopes, severity: "fatal" | "minor", reason }`:
 
-**Open:** Crash and hang isolation for in-process plugins, and what core does about a hung plugin, is not settled.
+- `core:PluginKIA` on crash or transitive takedown.
+- `core:PluginMIA` on `core.mia(name, reason)` or when a scope call exceeds an optional `scopeCallTimeoutMs`.
+- `core:PluginUnloaded` on clean unload (`core.unload` or `core.stop`).
+
+`severity` is `"fatal"` when the plugin was the only active provider of any scope it provided, and `"minor"` otherwise.
 
 ### Config
 
-**Decision:** Config is the one thing plugins do not own.
+Core and the CLI own a single `config.toml` at the Windline home root.
 
-- There is a single `config.toml`, owned by core and the CLI.
-- It has one slice per plugin, and core hands each plugin its slice.
-- This fits the goal that an agent can configure Windline by editing `config.toml`.
-
-**Decision:** Each plugin ships a **schema for its config slice**. One schema serves three purposes:
-
-1. Validating `config.toml` at boot.
-2. Telling agents what is editable.
-3. Generating settings forms in the UI. This is the successor to v1's Settings scope.
+- Each top-level TOML table is one plugin's config slice, handed to that plugin as a deep-frozen copy.
+- Each plugin may declare a JSON Schema 2020-12 schema in `manifest.config`. Core validates each plugin's slice at boot (rejecting that plugin on failure) and during `windline config validate`.
+- Declared schemas are readable through `core.schemas()` and `windline schema`.
 
 ### Logger
 
-**Decision:** Core provides a logger the same way it provides config: a shared utility handed to plugins.
-
-> **Proposal:** Tag every log line with the acting principal, for example "plugin:windline-github:alice did X". This falls out of the identity stamping core already does.
-
----
+Core provides a bound `context.log(message)` function that prefixes each line with `plugin <name>: ` and escapes control characters and Unicode line separators.
 
 ## 3. Scopes
 
@@ -156,67 +135,49 @@ A **scope** is how a plugin exposes capabilities to other plugins. Scopes are th
 - When a newer version ships, only the changed parts need updating.
 - This avoids a real backwards-compatibility burden.
 
-### Cardinality
+### Cardinality and multi-provider addressing
 
-**Decision:** Scope metadata includes **cardinality**: can more than one provider load at once?
+Scope metadata in `@windline/sdk` declares each scope's cardinality:
 
-- Core reads this before loading a provider.
-- A provider that violates cardinality is disabled.
-- If priority or ordering cannot pick a single provider, boot fails.
+- Single-provider (`"single"`): `agent@1`, `context@1`, `triggers@1`. Scopes not listed in the catalog also default to `"single"`. If two plugins provide the same single-provider scope (at any version), boot fails naming both plugins before any import or init.
+- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`. Multiple providers may run side by side.
 
-For example, a plugin cannot provide `agent` if another agent provider is already loaded.
+Consumers call single-provider scopes through `context.scope(ref).call(method, ...args)` and address multi-provider scopes through `context.scopes.providers(ref)` (stably sorted by plugin name) and `context.scopes.call(ref, providerName, method, ...args)`. Calling a multi-provider scope without a provider name fails with an error. Both handles support `.as(suffix)` for nested caller principals.
 
 ### One plugin, many scopes
 
-**Decision:** One plugin can provide any number of scopes, as long as it doesn't break the scope rules (cardinality). There is no "one plugin, one scope" restriction.
+One plugin can provide any number of scopes as long as it respects scope cardinality.
 
 ### Requiring and wanting scopes
 
-**Decision:** Plugins declare dependencies on scopes in two strengths:
+Plugins declare dependencies on scopes in two strengths:
 
-- **require:** the plugin cannot work without the scope.
-- **want:** the plugin works better with the scope, and degrades gracefully without it.
-
-Example: a safety plugin *requires* `agent` (it hooks `PreToolRun`) and *wants* `secret` (for a VNC password; without it, VNC simply isn't secured).
+- `require` means the plugin cannot start without a started provider for that exact scope ref.
+- `want` means the plugin starts even if the scope is absent and degrades gracefully.
 
 ### Events and hooks
 
-Everything in Windline is an event, and most events get **pre**, **run**, and **end** stages.
+Core routes events through four stages: `edit`, `check`, `run`, and `end`.
 
-**Decisions:**
-
-- All **pre** hooks run asynchronously, at the same time. There is **no priority ordering**.
-- Pre hooks **can modify the event**.
-- **Any cancel wins.** If any pre hook cancels, the run stage never happens, and the end stage knows about the cancel. Other pre hooks still run, but any edits they made are moot.
-- Edits **append to a change log** over the original data instead of overwriting it. The run stage receives the final data plus the history. The end stage can see who changed what.
+- All `edit` hooks run concurrently with no priority ordering. Each editor receives an isolated mutable draft from `structuredClone`. Core diffs each draft against the original snapshot, ignores no-op writes, merges disjoint changes, and rejects same-path conflicts, ancestor/descendant conflicts, concurrent edits to the same array (arrays are atomic), and mutations of authority fields (`caller`, `ownerUserId`, `delegation`).
+- If an event declares a JSON Schema 2020-12 schema (via `PluginDefinition.eventSchemas` or per-emit `options.schema`), core validates the merged payload against it.
+- Core defensively copies and deeply freezes the approved payload before running all `check` hooks concurrently with no ordering. Any cancel return, throw, or timeout (configurable via `checkTimeoutMs`, default 30 seconds) fails closed and skips `run`.
+- If all checks pass, `run` executes on the exact approved frozen payload.
+- All `end` hooks run concurrently with `{ envelope, cancelled, cancels, result?, runError? }`.
 
 ```mermaid
-sequenceDiagram
-    participant S as Scope owner (emits event)
-    participant C as Core (carries envelope)
-    participant H1 as Pre hook A
-    participant H2 as Pre hook B (e.g. safety)
-    participant R as Run (provider)
-    participant E as End hooks
-    S->>C: emit event (original payload)
-    par all pre hooks run concurrently
-        C->>H1: pre
-        H1-->>C: edit (appended to change log)
-    and
-        C->>H2: pre
-        H2-->>C: cancel
-    end
-    alt any pre hook cancelled
-        C--xR: run skipped
-        C->>E: end (aware of cancel + change log)
-    else no cancel
-        C->>R: run (final payload + change log)
-        R-->>C: result
-        C->>E: end (result + who changed what)
-    end
+flowchart LR
+    Orig["Original payload snapshot"]
+    Edit["Concurrent edit hooks (isolated drafts)"]
+    Merge["Structural diff and merge"]
+    Schema["JSON Schema 2020-12 validation + deep freeze"]
+    Check["Concurrent check hooks (timeout fails closed)"]
+    Run["run stage (approved frozen payload)"]
+    End["Concurrent end hooks"]
+    Orig --> Edit --> Merge --> Schema --> Check --> Run --> End
 ```
 
-Example: a safety plugin hooks `PreToolRun`, checks whether the tool is the `windline-computer` exec tool, and cancels the event.
+Example: a safety plugin hooks `agent@1:ToolRun`, checks the frozen payload in `check`, and returns `{ cancel: true, reason: "..." }` to block a tool call.
 
 ### The secret scope
 
@@ -337,93 +298,31 @@ The reason is that a shared channel interface would force every channel down to 
 
 ---
 
-## 8. IAM: principals and permissions
+## 8. Users, groups, permissions, tokens, and delegations
 
-An `iam` scope handles human and plugin identity and authorization. The aim is that every resource has an owner and permissions.
+Core owns users, groups, principal attachments, auth attachments, allow and deny permission lists, login tokens, and signed delegations in a SQLite database (`data/core.sqlite`) inside the Windline data directory. Authentication stays outside core in multi-provider `auth@1` plugins.
 
-### Principals
+### Users, groups, principals, and auth attachments
 
-A **principal** is an identity that can act in Windline.
+- A user is the account entity in core. `root` is a hardcoded user that always holds `*`, can never be denied or deleted, and can attach to `auth@1` providers like any other user.
+- Principals (such as `plugin:<name>` or nested `plugin:<name>:<suffix>`) attach to users.
+- Users belong to zero or more groups. Groups cannot nest.
+- Auth attachments link `(provider, externalId)` pairs to a user, with uniqueness enforced on `(provider, externalId)`. One user may attach to multiple `auth@1` providers.
 
-- Human principals look like `channel:handle`, for example `imessage:<phone number>`.
-- Principals can be **linked into a person** (the name for this is still TBD; "people" was floated). A person can have many points of contact grouped into one user.
-- **Service accounts** are supported as principals.
+### Permission nodes, wildcards, and evaluation
 
-> **Proposal:** Service account = a principal with no channel.
+- Permission nodes use dot-separated segments with optional trailing `.*` matching all descendants, plus bare `*` matching everything. Mid-path wildcards and malformed nodes are rejected.
+- Every user and every group has an allow list and a deny list.
+- Deny always wins across user lists and all groups the user belongs to (except for `root`, which is always allowed).
+- Admin mutations on `context.permissions` require `permissions.edit` (for grants, denies, and groups) or `users.manage` (for users, principals, and auth attachments). Grant-only-what-you-hold applies to granting permissions, removing denies, adding users to groups, and removing users from or deleting populated groups with denies.
 
-### Plugins are principals
+### Login tokens and signed delegations
 
-**Decision:** Plugins are principals too, for example `plugin:windline-github`. They live in the same iam world as humans. Core stamps `plugin:<name>` as the caller identity, and `iam` resolves permissions for it like any other principal.
-
-### Layered (nested) principals
-
-**Decision:** Principals are layered, for example `plugin:windline-github:<username>`. A PR comment wake-up comes from the nested principal: the GitHub user, under the plugin that vouches for them. They nest **arbitrarily deep** (the notes use `1:2:3:4:5:6:7:8:9` as a valid example).
-
-> **Proposal:** The parent prefix means "who vouches for this identity". Nested principals can still be linked into a person.
-
-### Parents hard-cap their children
-
-**Decision:** Permission granularity goes **down**, not up.
-
-- A parent holds a broad pool of permissions. Children receive specific permissions drawn from that pool.
-- A child can **never** do more than its parent: effective permissions = the child's grants ∩ the parent's.
-- The cap applies at every level, so effective permissions are the **intersection down the whole chain**.
-- This is a hard cap. It is **not** the Discord-style "most specific explicit rule wins" model, where a child's allow can override a parent's deny.
-
-```mermaid
-flowchart TB
-    Root["plugin:windline-github<br/>(broad pool)"]
-    U1["plugin:windline-github:alice<br/>(subset of parent)"]
-    U2["plugin:windline-github:someuser<br/>(subset of parent)"]
-    Deep["plugin:windline-github:alice:...<br/>(subset of alice)"]
-    Root --> U1
-    Root --> U2
-    U1 --> Deep
-    note["effective(child) = grants(child) ∩ effective(parent)"]
-    Deep -.-> note
-```
-
-### Permissions
-
-**Decisions:**
-
-- Permissions are **strings defined in scopes** (in the SDK). Examples: `agent.sessions.read`, `agent.sessions.send`, `context.system.edit`.
-- They can target a **specific resource** with a path segment: `agent.sessions.<sessionid>.read`. The resource ID is just another segment.
-- **Wildcards** are allowed, for example `agent.sessions.*` or `agent.sessions.*.read`.
-- **Providers enforce their own permissions.** A provider can check its own permissions and the permissions of the calling plugin or principal. `iam` is the source of truth, and providers ask it.
-- A provider may legitimately skip checks. For example, a wide-open single-user agent plugin might do so. It is the provider's choice.
-
-> **Proposals:**
-> - Wildcards match a single segment, with `**` possibly matching several.
-> - The SDK ships a permission-check helper or decorator on scope methods so that enforcement is consistent and easy to include.
-
-### Granting: manifest and approval queue
-
-**Decisions:**
-
-- A newly installed plugin gets **whatever its manifest asks for**.
-- Otherwise, there is a **permissions table** with an **approval queue**. The first time a principal tries something it hasn't been granted, the request is queued, and the owner approves it **from the CLI**.
-- The first attempt returns **pending**.
-- If the request is **denied**, later calls simply fail as **no permission**. After that first attempt, the principal must **explicitly request** the permission.
-- Requests **widen in place**. For example, a plugin reads a session and is told `agent.sessions.read` is pending, then asks for `agent.sessions.*`. The pending request is updated to `agent.sessions.*`, so there is one grant instead of two asks.
-- A **parent principal can approve its children's requests**, as long as the parent itself holds that permission. This is consistent with the hard cap: a parent can only hand out from its own pool.
-- The ask goes to the `iam` scope, not to core. Core only carries the call.
-
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: first unauthorized attempt
-    Pending --> Granted: approved (owner via CLI, or parent that holds it)
-    Pending --> Denied: denied
-    Pending --> Pending: wider request replaces narrower (superset replaces subset)
-    Denied --> Pending: principal explicitly requests again
-    Denied --> Denied: calls fail as no-permission
-```
-
-> **Proposals:**
-> - Approvals write grants into the iam table, with the option of approve-once versus approve-always.
-> - The superset-replaces-subset rule is how request merging works in the queue.
-
----
+- Core mints opaque random tokens (`wlt_...`) via `context.tokens.mint(...)` (gated by `tokens.mint`) and stores only their SHA-256 hashes, with configurable default (24 hours) and maximum (30 days) TTLs, no refresh tokens, and manual revocation (`tokens.revoke` or self-revoke).
+- `windline plugin run` passes `root`'s persisted long-lived CLI token (`data/root-cli.token`, mode `0o600`) directly to the plugin's `run` function.
+- A user's valid login token authorizes core to sign an Ed25519 delegation (`wld1.<payload>.<signature>`) via `context.tokens.signDelegation(...)`, naming a plugin and optional permission subset and expiry (capped to the signing token's expiry). The signing key is stored at `data/core-delegation.key` with mode `0o600`.
+- Any plugin verifies a delegation through `context.tokens.verifyDelegation(...)` or `context.permissions.check(...)`. Verification checks the signature, expiry, revocation, user existence, and delegated plugin or caller match. A plugin cannot mint a delegation for a user without that user's valid token and cannot forge `root`.
+- Cross-plugin permission checks consider both the verified user and any user attached to the calling plugin principal.
 
 ## 9. Trust model
 
@@ -479,13 +378,14 @@ The furthest v1 got was a **Settings scope**. Every plugin with config provided 
 **Decision:** `/opt/windline` is dead. Everything lives in the Windline home, so each Windline's folders and filesystem are self-contained.
 
 ```
-~/.windline/
+<windline-home>/
 ├── core/        # core
-└── plugins/     # installed plugins
-(+ data)
+├── plugins/     # installed plugins
+├── data/        # core.sqlite, keys, root-cli.token, and per-plugin data/<plugin>/
+└── config.toml
 ```
 
-> The layout under the home is decided: `config.toml` sits at the home root and is created empty if it is missing, and each plugin gets its own `data/<plugin>/` directory. See [HOME_LAYOUT.md](./HOME_LAYOUT.md).
+> `config.toml` sits at the home root and is created empty if missing, core stores `core.sqlite`, `core-delegation.key`, and `root-cli.token` under `data/`, and each plugin gets its own `data/<plugin>/` directory. See [HOME_LAYOUT.md](./HOME_LAYOUT.md).
 
 ### One home per agent
 
@@ -502,7 +402,7 @@ The furthest v1 got was a **Settings scope**. Every plugin with config provided 
 - Presets are bash scripts. There is no CodeRabbit preset yet.
 - Configuration is through `config.toml`. Agents can configure Windline themselves.
 
-**Open:** The notes describe the install script from before the home-folder decision. How `install.sh` targets `~/.windline` is not specified.
+**Open:** How `install.sh` targets the Windline home directory is not specified.
 
 ---
 
@@ -575,7 +475,7 @@ These are unresolved in the notes and are not decided in this doc.
 
 1. **Hot reload.** Is hot reload wanted, or is v2 restart-only? The notes describe reload as desirable but hard because scopes initialize once, and the lifecycle (`load → ready → reload → unload`, restart-only first) was a proposal.
 2. **Crash and hang handling.** Core "tries to survive", and a sole-provider crash can take down plugins that require its scope. How crashes and hangs of in-process plugins are isolated or handled is not defined.
-3. **Install script and the home folder.** How `install.sh` and `windline plugin install` target `~/.windline`. The layout under the home is decided: `config.toml` is at the home root and is created empty if missing, and each plugin gets `data/<plugin>/`.
+3. **Install script.** How `install.sh` targets the Windline home directory. The layout under the home is `config.toml` at the home root, core storage under `data/`, and `data/<plugin>/` per plugin.
 4. **UI scope shape.** None of the three UI proposals (typed component vocabulary, sandboxed escape hatch, live view with short-lived tokens) is adopted, and the problem of type-safe dynamic UI that doesn't favor the official UI is open.
 5. **Data portability on provider swap.** Whether to add the proposed optional, versioned export capability to the agent scope.
 6. **Native tools in harnesses.** Whether the inference manifest should declare native tools and whether they can be disabled (proposal only).

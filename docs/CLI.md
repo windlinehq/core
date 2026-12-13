@@ -1,13 +1,13 @@
-# Windline CLI (provisional)
+# Windline CLI
 
 The `windline` bin in `package.json` runs with Bun. From this checkout, run
 `bun bin/windline.ts --help` to see the commands. The CLI uses `WINDLINE_HOME`
-or defaults to `~/.windline`. Tests can call `runCli` with an explicit home.
+or defaults to the user's `.windline` home directory. Tests can call `runCli`
+with an explicit home.
 
 The CLI requires an existing home and rejects links at `config.toml` and
 `plugins/` when it uses those paths. The `home`, `config path`, `config show`,
-`config validate`, `plugin list`, and `schema` commands are read-only. Core
-starts plugins.
+`config validate`, `plugin list`, and `schema` commands are read-only.
 
 | Command | Output |
 | --- | --- |
@@ -15,11 +15,12 @@ starts plugins.
 | `windline config path` | Path to `config.toml`, even if the file is missing. |
 | `windline config show` | UTF-8 text of `config.toml`, with comments and line endings as written. |
 | `windline config show <plugin>` | The named TOML table as indented JSON. An absent table is an error. The plugin need not be installed. |
-| `windline config validate` | Core's TOML parse result, with the same 1 MiB limit. The output reports that schema validation is unavailable. |
-| `windline config set <plugin> <key> <value>` (provisional) | Sets one key in the plugin's config table. Creates the file or table if needed. |
-| `windline config unset <plugin> <key>` (provisional) | Removes one key's line and leaves its table. An absent key is an error. |
+| `windline config validate` | Parses `config.toml` with the 1 MiB limit and validates each installed plugin's slice against its declared JSON Schema 2020-12 `config` schema. |
+| `windline config set <plugin> <key> <value>` | Sets one key in the plugin's config table. Creates the file or table if needed. |
+| `windline config unset <plugin> <key>` | Removes one key's line and leaves its table. An absent key is an error. |
 | `windline plugin list` | One line per plugin folder in name order, with its quoted name and manifest status or rejection reason. |
-| `windline plugin install <source>` (provisional) | The installed plugin's manifest name. |
+| `windline plugin install <source>` | The installed plugin's manifest name. |
+| `windline plugin run <plugin> [args...]` | Starts core, passes `root`'s long-lived CLI token directly to the plugin's `run` function, and stops core when it finishes. |
 | `windline schema` | A JSON object keyed by plugin name, with schemas from valid manifests that declare one. |
 | `windline schema <plugin>` | One schema as JSON. A missing or rejected plugin or an absent declaration is an error. |
 
@@ -41,9 +42,8 @@ refuse quoted target keys, values that span multiple lines, and input values
 with line breaks or trailing comments. They refuse unparseable TOML (including
 duplicate definitions), symlinked files, and edits that exceed 1 MiB or change
 another setting. Existing config files over 1 MiB are rejected. Edits replace
-the file atomically and keep its mode. If the process is killed before the
-replacement, a `.config-*` temporary file can remain.
-Core reads config once at startup, so changes take effect on the next core start.
+the file atomically and keep its mode. Core reads config once at startup, so
+changes take effect on the next core start.
 
 `plugin install` accepts `https://github.com/<owner>/<repo>` with or without
 `.git`, and `git@github.com:<owner>/<repo>.git`. Tests can use absolute local
@@ -52,12 +52,17 @@ Git paths and `file://` URLs. Plugins are not on npm.
 Install requires an existing `plugins/` directory in the resolved home. Git
 clones without prompts, hooks, redirects, or submodule checkout. It skips
 system, global, and inherited command-line Git settings, including credential
-helpers and checkout filters. The CLI checks `windline.json` before
-placing the checkout, including its `.git` directory, at `plugins/<name>/`.
-The name comes from the manifest. If that path exists, the install fails.
-Folder names starting with `.install-` are reserved for staging and skipped
-by `plugin list` and core. On success the CLI makes sure `data/<name>/` exists.
-Core loads the plugin on its next start.
+helpers and checkout filters. The CLI checks `windline.json` before placing the
+checkout, including its `.git` directory, at `plugins/<name>/`. The name comes
+from the manifest. If that path exists, the install fails. Folder names starting
+with `.install-` are reserved for staging and skipped by `plugin list` and core.
+On success the CLI makes sure `data/<name>/` exists.
+
+`plugin run` starts core on the resolved home, ensures `root`'s long-lived CLI
+token exists in `data/root-cli.token` (mode `0o600`), and calls the target
+plugin's `run({ args, userId: "root", token, context })` method. If the plugin
+returns a numeric exit code, the CLI exits with that code; otherwise it exits
+with 0.
 
 `--help` prints usage and exits with code 0. Usage errors go to stderr with
 code 2. Other errors go to stderr with code 1. A completed `plugin list` exits
@@ -71,11 +76,12 @@ Git phase and transfer detail. Clones that finish before the delay print no
 progress line. When those terminal conditions are not met, install prints no
 extra progress output. The final success line remains the same text.
 
-An install reports a clone as stalled after `STALL_WINDOW_MS` (120 seconds) without progress.
-Progress resets that window when an object's completed count or received byte
-count increases in the current phase. Rate changes alone do not count. On a
-stall, the error identifies the current phase and includes the latest percent
-and byte count when available, followed by the time without progress.
+An install reports a clone as stalled after `STALL_WINDOW_MS` (120 seconds)
+without progress. Progress resets that window when an object's completed count
+or received byte count increases in the current phase. Rate changes alone do
+not count. On a stall, the error identifies the current phase and includes the
+latest percent and byte count when available, followed by the time without
+progress.
 
 When both output streams are TTYs, `TERM` is not `dumb`, and `NO_COLOR` is
 unset or empty, the CLI styles usage, plugin list statuses, install success,
