@@ -13,6 +13,8 @@ export type CompiledJsonSchema = (data: unknown) => SchemaValidationResult;
 
 const AJV_OPTIONS = {
   strict: false,
+  strictNumbers: true,
+  ownProperties: true,
   validateFormats: false,
   allErrors: false,
 } as const;
@@ -136,6 +138,9 @@ export function compileJsonSchema(schema: JsonSchema): CompiledJsonSchema {
   let validate: ValidateFunction;
   try {
     validate = ajv.compile(schema);
+    if ("$async" in validate && validate.$async) {
+      throw new Error("Asynchronous schemas are unsupported.");
+    }
   } catch (error) {
     throw new Error(`Invalid JSON Schema 2020-12. ${errorMessage(error)}`);
   }

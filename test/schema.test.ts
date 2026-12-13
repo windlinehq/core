@@ -330,3 +330,12 @@ describe("JSON Schema 2020-12 validation", () => {
     expect(validateJsonSchema(schemaB, { value: "hello" }).valid).toBe(false);
   });
 });
+
+test("synchronous validation rejects async schemas, inherited fields and non-finite numbers", () => {
+  expect(() => compileJsonSchema({ $async: true, type: "string" })).toThrow(/asynchronous/i);
+  const required = compileJsonSchema({ type: "object", required: ["constructor"] });
+  expect(required({}).valid).toBe(false);
+  expect(required({ constructor: 1 }).valid).toBe(true);
+  const number = compileJsonSchema({ type: "number" });
+  for (const value of [NaN, Infinity, -Infinity]) expect(number(value).valid).toBe(false);
+});
