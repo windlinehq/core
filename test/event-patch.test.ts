@@ -183,3 +183,13 @@ test("uses captured builtins after globals are patched", () => {
   expect(result).toEqual({ ok: true, changed: true, value: { a: 3, b: 4 } });
   expect(Object.isFrozen(value.nested)).toBe(true);
 });
+
+test("merging an edit through a shared reference cannot change authority", () => {
+  const shared = { id: "original" };
+  const original = { delegation: shared, metadata: shared };
+  const draft = { delegation: { id: "original" }, metadata: { id: "changed" } };
+  expect(mergeDrafts(original, [{ by: "editor", draft }])).toEqual({
+    ok: false, by: "core", reason: 'Edit hook cannot mutate authority field "delegation".',
+  });
+  expect(shared.id).toBe("original");
+});

@@ -297,5 +297,10 @@ export function mergeDrafts(original: unknown, edits: readonly EditorDraft[]): M
     const { ops } = patches[i];
     for (let j = 0; j < ops.length; j++) value = applyOp(value, ops[j]);
   }
+  // Applying a patch can also update an authority field through a shared reference.
+  const field = authorityMutation(original, value);
+  if (field !== undefined) {
+    return { ok: false, by: "core", reason: `Edit hook cannot mutate authority field ${stringify(field)}.` };
+  }
   return { ok: true, value, changed: patches.length > 0 };
 }
