@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { AUTHORITY_FIELDS, deepEqual, deepFreeze, diffDraft, mergeDrafts } from "../src/event-patch";
+import {
+  AUTHORITY_FIELDS,
+  compileEditableFields,
+  deepEqual,
+  deepFreeze,
+  diffDraft,
+  formatJsonPointer,
+  mergeDrafts,
+  parseJsonPointer,
+} from "../src/event-patch";
 
 test("merges nested sibling edits, additions, and deletions without sharing draft values", () => {
   const original = { options: { left: 1, right: 2, remove: true } };
@@ -192,4 +201,191 @@ test("merging an edit through a shared reference cannot change authority", () =>
     ok: false, by: "core", reason: 'Edit hook cannot mutate authority field "delegation".',
   });
   expect(shared.id).toBe("original");
+});
+
+test("parses and formats RFC 6901 JSON Pointers including escapes and dots", () => {
+  expect(parseJsonPointer("")).toEqual([]);
+  expect(parseJsonPointer("/")).toEqual([""]);
+  expect(parseJsonPointer("/text")).toEqual(["text"]);
+  expect(parseJsonPointer("/options/limit")).toEqual(["options", "limit"]);
+  expect(parseJsonPointer("/a.b/c~1d/e~0f/~01/~10")).toEqual(["a.b", "c/d", "e~f", "~1", "/0"]);
+  expect(formatJsonPointer([])).toBe("");
+  expect(formatJsonPointer([""])).toBe("/");
+  expect(formatJsonPointer(["a.b", "c/d", "e~f"])).toBe("/a.b/c~1d/e~0f");
+
+  for (const invalid of ["text", "a/b", "/bad~", "/bad~2", "/~a/b"]) {
+    expect(() => parseJsonPointer(invalid)).toThrow(/Invalid JSON Pointer/);
+  }
+  expect(() => compileEditableFields("not-an-array")).toThrow(/must be an array/);
+  expect(() => compileEditableFields([123])).toThrow(/JSON Pointer string/);
+  const sparse: string[] = [];
+  sparse[1] = "/text";
+  expect(() => compileEditableFields(sparse)).toThrow(/JSON Pointer string/);
+});
+
+test("enforces editableFields on listed paths, nested subtrees, siblings, arrays, and deletes", () => {
+  const original = {
+    text: "hello",
+    options: { limit: 10, mode: "fast", nested: { depth: 1 } },
+    items: [1, 2],
+    locked: "keep",
+  };
+
+  // Listed top-level, nested path, and array field are allowed.
+  const allowed = mergeDrafts(
+    original,
+    [
+      {
+        by: "editor-a",
+        draft: {
+          ...original,
+          text: "updated",
+          options: { ...original.options, limit: 25 },
+          items: [1, 2, 3],
+        },
+      },
+      {
+        by: "editor-b",
+        draft: {
+          ...original,
+          options: { ...original.options, nested: { depth: 2, extra: true } },
+        },
+      },
+    ],
+    { editableFields: ["/text", "/options/limit", "/options/nested", "/items"] },
+  );
+  expect(allowed).toEqual({
+    ok: true,
+    changed: true,
+    value: {
+      text: "updated",
+      options: { limit: 25, mode: "fast", nested: { depth: 2, extra: true } },
+      items: [1, 2, 3],
+      locked: "keep",
+    },
+  });
+
+  // Sibling of a listed nested path is rejected and names the hook and path.
+  const sibling = mergeDrafts(
+    original,
+    [{ by: "editor-a", draft: { ...original, options: { ...original.options, mode: "slow" } } }],
+    { editableFields: ["/options/limit"] },
+  );
+  expect(sibling).toEqual({
+    ok: false,
+    by: "editor-a",
+    reason: 'Edit hook editor-a cannot edit field "/options/mode".',
+  });
+
+  // Deleting an unlisted field is rejected; deleting a listed field is allowed.
+  const deleteUnlisted = mergeDrafts(
+    original,
+    [{ by: "editor-a", draft: { text: "hello", options: original.options, items: original.items } }],
+    { editableFields: ["/text"] },
+  );
+  expect(deleteUnlisted).toEqual({
+    ok: false,
+    by: "editor-a",
+    reason: 'Edit hook editor-a cannot edit field "/locked".',
+  });
+
+  const deleteListed = mergeDrafts(
+    original,
+    [{ by: "editor-a", draft: { options: original.options, items: original.items, locked: "keep" } }],
+    { editableFields: ["/text"] },
+  );
+  expect(deleteListed).toEqual({
+    ok: true,
+    changed: true,
+    value: { options: original.options, items: original.items, locked: "keep" },
+  });
+});
+
+test("empty editableFields rejects every edit while permitting no-op drafts", () => {
+  const original = { text: "hello", nested: { a: 1 } };
+  expect(mergeDrafts(original, [{ by: "editor", draft: { text: "hello", nested: { a: 1 } } }], {
+    editableFields: [],
+  })).toEqual({ ok: true, changed: false, value: original });
+
+  expect(mergeDrafts(original, [{ by: "editor", draft: { text: "changed", nested: { a: 1 } } }], {
+    editableFields: [],
+  })).toEqual({
+    ok: false,
+    by: "editor",
+    reason: 'Edit hook editor cannot edit field "/text".',
+  });
+});
+
+test("editableFields handles keys with dots, slashes, and tildes via JSON Pointer escapes", () => {
+  const original = { "a.b": { "c/d": 1, "e~f": 2 } };
+  const ok = mergeDrafts(
+    original,
+    [{ by: "editor", draft: { "a.b": { "c/d": 9, "e~f": 2 } } }],
+    { editableFields: ["/a.b/c~1d"] },
+  );
+  expect(ok).toEqual({ ok: true, changed: true, value: { "a.b": { "c/d": 9, "e~f": 2 } } });
+
+  const rejected = mergeDrafts(
+    original,
+    [{ by: "editor", draft: { "a.b": { "c/d": 1, "e~f": 9 } } }],
+    { editableFields: ["/a.b/c~1d"] },
+  );
+  expect(rejected).toEqual({
+    ok: false,
+    by: "editor",
+    reason: 'Edit hook editor cannot edit field "/a.b/e~0f".',
+  });
+});
+
+test("authority fields stay locked even when listed directly or covered by root or /authority", () => {
+  const rootOriginal = { caller: "plugin:a", ownerUserId: "u1", delegation: "d1", text: "ok" };
+  for (const list of [["/caller", "/ownerUserId", "/delegation"], [""]]) {
+    for (const field of AUTHORITY_FIELDS) {
+      expect(mergeDrafts(
+        rootOriginal,
+        [{ by: "editor", draft: { ...rootOriginal, [field]: "forged" } }],
+        { editableFields: list },
+      )).toEqual({
+        ok: false,
+        by: "editor",
+        reason: `Edit hook cannot mutate authority field "${field}".`,
+      });
+    }
+  }
+
+  const nestedOriginal = { authority: { ownerUserId: "u1", label: "old" } };
+  for (const list of [["/authority"], ["/authority/ownerUserId"], [""]]) {
+    expect(mergeDrafts(
+      nestedOriginal,
+      [{ by: "editor", draft: { authority: { ownerUserId: "u2", label: "old" } } }],
+      { editableFields: list },
+    )).toEqual({
+      ok: false,
+      by: "editor",
+      reason: 'Edit hook cannot mutate authority field "ownerUserId".',
+    });
+  }
+
+  // Non-authority sibling inside /authority is still editable when /authority is listed.
+  expect(mergeDrafts(
+    nestedOriginal,
+    [{ by: "editor", draft: { authority: { ownerUserId: "u1", label: "new" } } }],
+    { editableFields: ["/authority"] },
+  )).toEqual({
+    ok: true,
+    changed: true,
+    value: { authority: { ownerUserId: "u1", label: "new" } },
+  });
+});
+
+test("post-merge re-check rejects changes to non-editable fields via shared references", () => {
+  const shared = { value: "original" };
+  const original = { allowed: shared, locked: shared };
+  const draft = { allowed: { value: "changed" }, locked: { value: "original" } };
+  expect(mergeDrafts(original, [{ by: "editor", draft }], { editableFields: ["/allowed"] })).toEqual({
+    ok: false,
+    by: "core",
+    reason: 'Merged edit cannot modify field "/locked/value".',
+  });
+  expect(shared.value).toBe("original");
 });

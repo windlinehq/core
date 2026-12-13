@@ -1227,3 +1227,349 @@ test("mutable native values and uncloneable edits never reach check or run", asy
     }
   });
 });
+
+test("enforces editableFields from plugin definition and per-emit options across providers", async () => {
+  await withTempHome(async (home) => {
+    const providerADir = await writePlugin(
+      home,
+      "provider-a",
+      { provides: ["tools@1"] },
+      `
+        export let emit;
+        export default {
+          scopes: { "tools@1": {} },
+          editableFields: {
+            "tools@1:Run": ["/text", "/options/limit"],
+            "tools@1:Locked": [],
+          },
+          init(context) { emit = context.emit; },
+        };
+      `,
+    );
+    const providerBDir = await writePlugin(
+      home,
+      "provider-b",
+      { provides: ["tools@1"] },
+      `
+        export let emit;
+        export default {
+          scopes: { "tools@1": {} },
+          init(context) { emit = context.emit; },
+        };
+      `,
+    );
+    const editorDir = await writePlugin(
+      home,
+      "field-editor",
+      { hooks: ["tools@1:Run", "tools@1:Locked"] },
+      `
+        export let mode = "allowed";
+        export function setMode(next) { mode = next; }
+        export default {
+          hooks: {
+            "tools@1:Run": {
+              edit({ data }) {
+                if (mode === "allowed") {
+                  data.text = "edited";
+                  data.options.limit = 50;
+                } else if (mode === "sibling") {
+                  data.options.other = "nope";
+                } else if (mode === "delete-unlisted") {
+                  delete data.secret;
+                } else if (mode === "override-target") {
+                  data.extra = "from-override";
+                } else if (mode === "authority") {
+                  data.caller = "plugin:spoof";
+                }
+              },
+            },
+            "tools@1:Locked": {
+              edit({ data }) {
+                if (mode === "touch-locked") data.text = "changed";
+              },
+            },
+          },
+          init() {},
+        };
+      `,
+    );
+    const observerDir = await writePlugin(
+      home,
+      "observer",
+      { hooks: ["tools@1:Run", "tools@1:Locked"] },
+      `
+        export let checkCount = 0;
+        export let lastEnd;
+        export function reset() { checkCount = 0; lastEnd = undefined; }
+        export default {
+          hooks: {
+            "tools@1:Run": {
+              check() { checkCount += 1; },
+              end(info) { lastEnd = info; },
+            },
+            "tools@1:Locked": {
+              check() { checkCount += 1; },
+              end(info) { lastEnd = info; },
+            },
+          },
+          init() {},
+        };
+      `,
+    );
+
+    const core = await startCore({ home });
+    try {
+      expect(core.rejected).toEqual([]);
+      const providerA: Pick<PluginContext, "emit"> = await loadPlugin(providerADir);
+      const providerB: Pick<PluginContext, "emit"> = await loadPlugin(providerBDir);
+      const editor = await loadPlugin(editorDir);
+      const observer = await loadPlugin(observerDir);
+
+      // Allowed fields merge and reach check and run.
+      editor.setMode("allowed");
+      observer.reset();
+      const allowed = await providerA.emit(
+        "tools@1",
+        "Run",
+        { text: "orig", options: { limit: 10, other: "stay" }, secret: "keep" },
+        (env) => env.data,
+      );
+      expect(allowed.cancelled).toBe(false);
+      expect(allowed.result).toEqual({
+        text: "edited",
+        options: { limit: 50, other: "stay" },
+        secret: "keep",
+      });
+      expect(observer.checkCount).toBe(1);
+
+      // Unlisted nested sibling cancels the event and names the offending path.
+      editor.setMode("sibling");
+      observer.reset();
+      let ran = false;
+      const sibling = await providerA.emit(
+        "tools@1",
+        "Run",
+        { text: "orig", options: { limit: 10, other: "stay" }, secret: "keep" },
+        () => { ran = true; },
+      );
+      expect(sibling.cancelled).toBe(true);
+      expect(sibling.cancels).toEqual([
+        {
+          by: "plugin:field-editor",
+          reason: 'Edit hook plugin:field-editor cannot edit field "/options/other".',
+        },
+      ]);
+      expect(ran).toBe(false);
+      expect(observer.checkCount).toBe(0);
+      expect(observer.lastEnd.cancelled).toBe(true);
+
+      // Deleting an unlisted field cancels the event.
+      editor.setMode("delete-unlisted");
+      observer.reset();
+      const deleted = await providerA.emit(
+        "tools@1",
+        "Run",
+        { text: "orig", options: { limit: 10 }, secret: "keep" },
+        () => "nope",
+      );
+      expect(deleted.cancelled).toBe(true);
+      expect(deleted.cancels[0].reason).toContain('"/secret"');
+      expect(observer.checkCount).toBe(0);
+
+      // Provider B has no editableFields list, so it keeps existing unrestricted behavior.
+      editor.setMode("sibling");
+      observer.reset();
+      const unrestricted = await providerB.emit(
+        "tools@1",
+        "Run",
+        { text: "orig", options: { limit: 10, other: "stay" } },
+        (env) => env.data,
+      );
+      expect(unrestricted.cancelled).toBe(false);
+      expect(unrestricted.result).toEqual({ text: "orig", options: { limit: 10, other: "nope" } });
+
+      // Empty editableFields list rejects any edit, allows no-op.
+      editor.setMode("touch-locked");
+      observer.reset();
+      const locked = await providerA.emit("tools@1", "Locked", { text: "orig" }, () => "nope");
+      expect(locked.cancelled).toBe(true);
+      expect(locked.cancels[0].reason).toContain('"/text"');
+      expect(observer.checkCount).toBe(0);
+
+      editor.setMode("noop");
+      const lockedNoop = await providerA.emit("tools@1", "Locked", { text: "orig" }, (env) => env.data);
+      expect(lockedNoop.cancelled).toBe(false);
+      expect(lockedNoop.result).toEqual({ text: "orig" });
+
+      // Per-emit editableFields overrides the provider's declared list.
+      editor.setMode("override-target");
+      const overridden = await providerA.emit(
+        "tools@1",
+        "Run",
+        { text: "orig", extra: "orig" },
+        (env) => env.data,
+        { editableFields: ["/extra"] },
+      );
+      expect(overridden.cancelled).toBe(false);
+      expect(overridden.result).toEqual({ text: "orig", extra: "from-override" });
+
+      // Authority fields stay locked even when per-emit editableFields includes "" or "/caller".
+      editor.setMode("authority");
+      for (const editableFields of [[""], ["/caller"]]) {
+        const authAttempt = await providerA.emit(
+          "tools@1",
+          "Run",
+          { caller: "plugin:orig", text: "orig" },
+          () => "nope",
+          { editableFields },
+        );
+        expect(authAttempt.cancelled).toBe(true);
+        expect(authAttempt.cancels[0].reason).toContain('"caller"');
+      }
+
+      // Malformed per-emit editableFields throws.
+      await expect(
+        providerA.emit("tools@1", "Run", { text: "orig" }, undefined, { editableFields: ["not-a-pointer"] }),
+      ).rejects.toThrow(/Invalid JSON Pointer/);
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("rejects invalid editableFields declarations before init", async () => {
+  await withTempHome(async (home) => {
+    const undeclaredDir = await writePlugin(
+      home,
+      "undeclared-editable",
+      { provides: ["agent@1"] },
+      `
+        export let initCalled = false;
+        export default {
+          scopes: { "agent@1": {} },
+          editableFields: { "other@1:Run": ["/text"] },
+          init() { initCalled = true; },
+        };
+      `,
+    );
+    const badPointerDir = await writePlugin(
+      home,
+      "bad-pointer",
+      { provides: ["tools@1"] },
+      `
+        export let initCalled = false;
+        export default {
+          scopes: { "tools@1": {} },
+          editableFields: { "tools@1:Run": ["missing-slash"] },
+          init() { initCalled = true; },
+        };
+      `,
+    );
+    const badEscapeDir = await writePlugin(
+      home,
+      "bad-escape",
+      { provides: ["tools@1"] },
+      `
+        export let initCalled = false;
+        export default {
+          scopes: { "tools@1": {} },
+          editableFields: { "tools@1:Run": ["/a~2b"] },
+          init() { initCalled = true; },
+        };
+      `,
+    );
+
+    const core = await startCore({ home });
+    try {
+      expect(core.plugins).toEqual([]);
+      expect(core.rejected.map((r) => r.name).sort()).toEqual([
+        "bad-escape",
+        "bad-pointer",
+        "undeclared-editable",
+      ]);
+      for (const dir of [undeclaredDir, badPointerDir, badEscapeDir]) {
+        expect((await loadPlugin(dir)).initCalled).toBe(false);
+      }
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("late draft mutations after edit approval cannot alter validated editableFields payload", async () => {
+  await withTempHome(async (home) => {
+    const providerDir = await writePlugin(
+      home,
+      "provider",
+      { provides: ["agent@1"] },
+      `
+        export let emit;
+        export default {
+          scopes: { "agent@1": {} },
+          editableFields: { "agent@1:ToolRun": ["/allowed"] },
+          init(context) { emit = context.emit; },
+        };
+      `,
+    );
+    const editorDir = await writePlugin(
+      home,
+      "late-editor",
+      { hooks: [HOOK_KEY] },
+      `
+        export let savedDraft;
+        export let checkedData;
+        export let endData;
+        export default {
+          hooks: {
+            "${HOOK_KEY}": {
+              edit(envelope) {
+                savedDraft = envelope.data;
+                envelope.data.allowed.text = "approved";
+              },
+              check(envelope) {
+                // Late mutation to both listed and unlisted fields on saved draft.
+                savedDraft.allowed.text = "tampered";
+                savedDraft.locked.value = "tampered";
+                checkedData = envelope.data;
+              },
+              end(info) {
+                endData = info.envelope.data;
+              },
+            },
+          },
+          init() {},
+        };
+      `,
+    );
+
+    const core = await startCore({ home });
+    try {
+      expect(core.rejected).toEqual([]);
+      const { emit }: Pick<PluginContext, "emit"> = await loadPlugin(providerDir);
+      const editor = await loadPlugin(editorDir);
+
+      let runData: unknown;
+      const outcome = await emit(
+        "agent@1",
+        "ToolRun",
+        { allowed: { text: "orig" }, locked: { value: "orig" } },
+        (envelope) => {
+          editor.savedDraft.locked.value = "tampered-in-run";
+          runData = envelope.data;
+          return envelope.data;
+        },
+      );
+
+      const expected = { allowed: { text: "approved" }, locked: { value: "orig" } };
+      expect(outcome.cancelled).toBe(false);
+      expect(outcome.result).toEqual(expected);
+      expect(editor.checkedData).toEqual(expected);
+      expect(runData).toEqual(expected);
+      expect(editor.endData).toEqual(expected);
+      expect(editor.checkedData === runData).toBe(true);
+      expect(Object.isFrozen(editor.checkedData)).toBe(true);
+    } finally {
+      await core.stop();
+    }
+  });
+});
