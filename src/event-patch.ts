@@ -160,6 +160,9 @@ export function deepFreeze<T>(value: T): T {
 
   function visit(current: unknown): void {
     if (!isObject(current) || reflectApply(weakSetHas, seen, [current])) return;
+    if (!arrayIsArray(current) && !isPlainObject(current)) {
+      throw new TypeError("Event payload objects must be plain records or arrays to freeze safely.");
+    }
     reflectApply(weakSetAdd, seen, [current]);
     const names = objectGetOwnPropertyNames(current);
     const symbols = objectGetOwnPropertySymbols(current);

@@ -156,12 +156,14 @@ async function runEdit(
   event: string,
   emitter: string,
   draft: unknown,
+  drafts: EditorDraft[],
   cancels: EventCancel[],
 ): Promise<void> {
   const { by, edit } = hook;
   const envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter, data: draft }) as EventEnvelope<unknown, ScopeRef>;
   try {
     await edit?.(envelope);
+    append(drafts, { by, draft: deepFreeze(clone(draft)) });
   } catch (error) {
     append(cancels, objectFreeze({ __proto__: null, by, reason: errorMessage(error) }));
   }
@@ -290,9 +292,9 @@ export function createEventBus(options?: EventBusOptions) {
       if (useQ15) {
         let originalSnapshot: unknown;
         try {
-          originalSnapshot = clone(data);
+          originalSnapshot = deepFreeze(clone(data));
         } catch (error) {
-          throw new NativeError(`Event payload is not cloneable for Q15 pre-hook pipeline. ${errorMessage(error)}`);
+          throw new NativeError(`Cannot snapshot event payload for the pre-hook pipeline. ${errorMessage(error)}`);
         }
 
         let candidateData: unknown = originalSnapshot;
@@ -304,35 +306,42 @@ export function createEventBus(options?: EventBusOptions) {
             const hook = hooks[i];
             if (!hook.edit) continue;
             const draft = clone(originalSnapshot);
-            append(drafts, { by: hook.by, draft });
-            append(editJobs, runEdit(hook, ref, event, principal, draft, cancels));
+            append(editJobs, runEdit(hook, ref, event, principal, draft, drafts, cancels));
           }
           for (let i = 0; i < editJobs.length; i++) await editJobs[i];
 
           if (cancels.length === 0) {
-            const merged = mergeDrafts(originalSnapshot, drafts);
-            if (!merged.ok) {
-              append(cancels, objectFreeze({ __proto__: null, by: merged.by, reason: merged.reason }));
-            } else {
-              candidateData = merged.value;
+            try {
+              const merged = mergeDrafts(originalSnapshot, drafts);
+              if (!merged.ok) {
+                append(cancels, objectFreeze({ __proto__: null, by: merged.by, reason: merged.reason }));
+              } else {
+                candidateData = deepFreeze(merged.value);
+              }
+            } catch (error) {
+              append(cancels, objectFreeze({ __proto__: null, by: "core", reason: errorMessage(error) }));
             }
           }
         }
 
         if (cancels.length === 0 && schemaValidator) {
-          const validation = schemaValidator(candidateData);
-          if (!validation.valid) {
-            append(cancels, objectFreeze({
-              __proto__: null,
-              by: "core",
-              reason: `Event payload failed schema validation. ${validation.message ?? "Validation failed."}`,
-            }));
+          try {
+            const validation = schemaValidator(candidateData);
+            if (!validation.valid) {
+              append(cancels, objectFreeze({
+                __proto__: null,
+                by: "core",
+                reason: `Event payload failed schema validation. ${validation.message ?? "Validation failed."}`,
+              }));
+            }
+          } catch (error) {
+            append(cancels, objectFreeze({ __proto__: null, by: "core", reason: errorMessage(error) }));
           }
         }
 
+        const approvedData = (cancels.length === 0 ? candidateData : originalSnapshot) as Data;
+        envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data: approvedData }) as EventEnvelope<Data, ScopeRef>;
         if (cancels.length === 0) {
-          const approvedData = deepFreeze(clone(candidateData)) as Data;
-          envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data: approvedData }) as EventEnvelope<Data, ScopeRef>;
           const checkJobs: Promise<void>[] = [];
           for (let i = 0; i < hookCount; i++) {
             const fn = hooks[i].check ?? hooks[i].pre;
@@ -340,8 +349,6 @@ export function createEventBus(options?: EventBusOptions) {
           }
           await finishStage(checkJobs, cancels);
         } else {
-          const frozenOriginal = deepFreeze(clone(originalSnapshot)) as Data;
-          envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data: frozenOriginal }) as EventEnvelope<Data, ScopeRef>;
           await finishStage([], cancels);
         }
       } else {

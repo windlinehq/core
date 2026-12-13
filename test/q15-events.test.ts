@@ -34,11 +34,13 @@ test("concurrent edit hooks run together on isolated drafts and merge disjoint e
         let onRelease;
         export const gate = new Promise((resolve) => { onRelease = resolve; });
         export function release() { onRelease(); }
+        export let savedDraft;
         export let seenAfterGate;
         export default {
           hooks: {
             "${HOOK_KEY}": {
               async edit(envelope) {
+                savedDraft = envelope.data;
                 envelope.data.a = "from-a";
                 envelope.data.nested.left = 1;
                 onEnter();
@@ -122,6 +124,9 @@ test("concurrent edit hooks run together on isolated drafts and merge disjoint e
 
       await Promise.all([editorA.entered, editorB.entered]);
       editorA.release();
+      await Bun.sleep(0);
+      expect(editorA.seenAfterGate.a).toBe("from-a");
+      editorA.savedDraft.a = "late write";
       editorB.release();
 
       const outcome = await emitPromise;
@@ -1177,6 +1182,46 @@ test("rejects a plugin declaring both pre and check on the same hook key before 
       expect(core.rejected[0].reason).toContain("check");
       const mod = await loadPlugin(conflictDir);
       expect(mod.initCalled).toBe(false);
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("mutable native values and uncloneable edits never reach check or run", async () => {
+  await withTempHome(async (home) => {
+    const provider = await writeProvider(home);
+    const editor = await writePlugin(home, "editor", { hooks: [HOOK_KEY] }, `
+      export const ends = [];
+      export let checks = 0;
+      export default {
+        init() {},
+        hooks: { "${HOOK_KEY}": {
+          edit({ data }) { data.value = data.kind === "map" ? new Map() : () => {}; },
+          check() { checks++; },
+          end(info) { ends.push(info); },
+        } },
+      };
+    `);
+    const core = await startCore({ home });
+    try {
+      expect(core.rejected).toEqual([]);
+      const { emit }: Pick<PluginContext, "emit"> = await loadPlugin(provider);
+      let runs = 0;
+      const run = () => ++runs;
+      for (const value of [new Map(), new Date(), new Uint8Array([1])]) {
+        await expect(emit("agent@1", "ToolRun", { value }, run)).rejects.toThrow(/plain records/);
+      }
+      for (const kind of ["map", "function"]) {
+        const result = await emit("agent@1", "ToolRun", { kind }, run);
+        expect(result.cancelled).toBe(true);
+        expect(result.cancels[0].by).toBe("plugin:editor");
+      }
+      const { ends, checks } = await loadPlugin(editor);
+      expect(ends).toHaveLength(2);
+      expect(ends.map((end: EventEnd) => end.envelope.data)).toEqual([{ kind: "map" }, { kind: "function" }]);
+      expect(checks).toBe(0);
+      expect(runs).toBe(0);
     } finally {
       await core.stop();
     }

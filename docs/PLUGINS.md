@@ -163,7 +163,9 @@ and before `init`.
 
 1. All `edit` hooks run concurrently with no plugin ordering. Each editor
    receives an isolated mutable draft created via `structuredClone` from the
-   original payload snapshot.
+   original payload snapshot. Payload objects must clone to plain records or
+   arrays. Core rejects values such as maps and dates whose contents can still
+   change after freezing. Core copies each draft when its editor finishes.
 2. Core computes a structural diff of each draft against the original snapshot.
    No-op writes count as no change. Disjoint effective changes merge cleanly.
    Core rejects overlapping changes to the same path, ancestor and descendant
