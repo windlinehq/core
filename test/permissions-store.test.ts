@@ -480,3 +480,18 @@ test("verification and revocation reject noncanonical delegation signatures", ()
   expect(tokens.revokeDelegation(padded, "root")).toBe(false);
   expect(tokens.verifyDelegation(delegation).plugin).toBe("agent");
 });
+
+test("invalid clock readings cannot bypass token or delegation expiry", () => {
+  const home = createTempHome();
+  const store = createStore(home);
+  let time = 100;
+  const tokens = createTokenManager({ home, store, now: () => time });
+  const { token } = tokens.mint({ userId: "root" });
+  const { delegation } = tokens.signDelegation({ token, plugin: "agent" });
+  time = 99;
+  expect(() => tokens.verify(token)).toThrow(/not yet valid/);
+  time = NaN;
+  expect(() => tokens.verify(token)).toThrow(/clock/);
+  expect(() => tokens.verifyDelegation(delegation)).toThrow(/clock/);
+  expect(() => tokens.mint({ userId: "root" })).toThrow(/clock/);
+});

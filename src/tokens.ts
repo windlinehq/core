@@ -230,7 +230,12 @@ function parseClaims(payloadB64: string): DelegationClaims {
 export function createTokenManager(options: TokenManagerOptions): TokenManager {
   const defaultTtlMs = options.defaultTtlMs ?? DEFAULT_TOKEN_TTL_MS;
   const maxTtlMs = options.maxTtlMs ?? DEFAULT_TOKEN_MAX_TTL_MS;
-  const now = options.now ?? (() => Date.now());
+  const clock = options.now ?? (() => Date.now());
+  function now(): number {
+    const value = clock();
+    if (!Number.isFinite(value)) throw new Error("Invalid token clock.");
+    return value;
+  }
   const { home, store } = options;
 
   if (!Number.isFinite(defaultTtlMs) || defaultTtlMs <= 0) {
@@ -278,6 +283,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
       const ttl = validateTtl(input.ttlMs);
       const createdAt = now();
       const expiresAt = createdAt + ttl;
+      if (!Number.isFinite(expiresAt) || expiresAt <= createdAt) throw new Error("Invalid token expiry.");
       const tokenId = `tok_${randomBytes(16).toString("base64url")}`;
       const rawToken = `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
       const tokenHash = hashToken(rawToken);
@@ -312,7 +318,9 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
       if (row.revokedAt !== null) {
         throw new Error("Token has been revoked.");
       }
-      if (row.expiresAt !== null && row.expiresAt <= now()) {
+      const timestamp = now();
+      if (row.createdAt > timestamp) throw new Error("Token is not yet valid.");
+      if (row.expiresAt !== null && row.expiresAt <= timestamp) {
         throw new Error("Token has expired.");
       }
       if (!store.getUser(row.userId)) {
@@ -352,6 +360,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
       if (existing) {
         const row = store.findTokenByHash(hashToken(existing));
         if (row?.userId === ROOT_USER_ID && row.revokedAt === null && row.expiresAt === null) {
+          if (row.createdAt > now()) throw new Error("Token is not yet valid.");
           return existing;
         }
       }
@@ -400,6 +409,8 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
       if (verified.expiresAt !== null) {
         expiresAt = Math.min(expiresAt, verified.expiresAt);
       }
+
+      if (!Number.isFinite(expiresAt) || expiresAt <= issuedAt) throw new Error("Invalid delegation expiry.");
 
       const claims: DelegationClaims = {
         v: 1,
