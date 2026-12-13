@@ -210,7 +210,9 @@ directory.
 - Signed delegations (`wld1.<payload>.<signature>`) are signed by core with an
   Ed25519 key stored at `data/core-delegation.key` (mode `0o600`). Signing a
   delegation requires a valid user login token. Verification checks signature,
-  expiry, revocation, user existence, and delegated plugin or caller match.
+  validity dates, revocation, user existence, and delegated plugin or caller match.
+  Delegations are reusable until expiry or revocation. Revoking the signing
+  token or deleting its user also invalidates its delegations.
 - Cross-plugin checks through `context.permissions.check(...)` consider both
   the verified user (from the delegation or token) and any user attached to the
   calling plugin principal.

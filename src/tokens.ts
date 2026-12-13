@@ -60,6 +60,7 @@ export interface TokenManager {
 
 interface DelegationClaims {
   v: 1;
+  tokenId: string;
   id: string;
   userId: string;
   plugin: string;
@@ -143,6 +144,9 @@ function parseClaims(payloadB64: string): DelegationClaims {
   if (obj.v !== 1) {
     throw new Error("Unsupported delegation version.");
   }
+  if (typeof obj.tokenId !== "string" || !obj.tokenId.startsWith("tok_")) {
+    throw new Error("Invalid delegation tokenId.");
+  }
   if (typeof obj.id !== "string" || obj.id.length === 0) {
     throw new Error("Invalid delegation id.");
   }
@@ -178,6 +182,7 @@ function parseClaims(payloadB64: string): DelegationClaims {
 
   return {
     v: 1,
+    tokenId: obj.tokenId,
     id: obj.id,
     userId: obj.userId,
     plugin: obj.plugin,
@@ -357,6 +362,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
 
       const claims: DelegationClaims = {
         v: 1,
+        tokenId: verified.tokenId,
         id: `del_${randomBytes(16).toString("base64url")}`,
         userId: verified.userId,
         plugin: input.plugin,
@@ -404,8 +410,17 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
 
       const claims = parseClaims(parts[1]);
 
-      if (claims.expiresAt <= now()) {
+      const timestamp = now();
+      if (claims.issuedAt > timestamp) {
+        throw new Error("Delegation is not yet valid.");
+      }
+      if (claims.expiresAt <= timestamp) {
         throw new Error("Delegation has expired.");
+      }
+      const parent = store.findTokenById(claims.tokenId);
+      if (!parent || parent.userId !== claims.userId || parent.revokedAt !== null ||
+          (parent.expiresAt !== null && parent.expiresAt < claims.expiresAt)) {
+        throw new Error("Delegation signing token is invalid or revoked.");
       }
       if (store.isDelegationRevoked(claims.id)) {
         throw new Error("Delegation has been revoked.");

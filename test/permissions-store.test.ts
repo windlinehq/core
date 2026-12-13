@@ -416,3 +416,27 @@ describe("tokens and delegations", () => {
     ).toThrow(/invalid token/i);
   });
 });
+
+test("delegations stay bound to the original login throughout their lifetime", () => {
+  const home = createTempHome();
+  const store = createStore(home);
+  const userId = "member";
+  store.createUser(userId);
+  let time = 100;
+  const tokens = createTokenManager({ home, store, now: () => time });
+  const login = tokens.mint({ userId });
+  const { delegation } = tokens.signDelegation({ token: login.token, plugin: "agent" });
+  time--;
+  expect(() => tokens.verifyDelegation(delegation)).toThrow(/not yet valid/);
+  time++;
+  expect(tokens.verifyDelegation(delegation).userId).toBe(userId);
+  tokens.revoke(login.tokenId);
+  expect(() => tokens.verifyDelegation(delegation)).toThrow(/revoked/);
+
+  const replacement = tokens.mint({ userId });
+  const next = tokens.signDelegation({ token: replacement.token, plugin: "agent" });
+  expect(tokens.verifyDelegation(next.delegation).userId).toBe(userId);
+  store.deleteUser(userId);
+  store.createUser(userId);
+  expect(() => tokens.verifyDelegation(next.delegation)).toThrow(/signing token/);
+});
