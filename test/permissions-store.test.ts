@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -439,4 +440,30 @@ test("delegations stay bound to the original login throughout their lifetime", (
   store.deleteUser(userId);
   store.createUser(userId);
   expect(() => tokens.verifyDelegation(next.delegation)).toThrow(/signing token/);
+});
+
+test("refuses a signing key for another algorithm", () => {
+  const home = createTempHome();
+  const store = createStore(home);
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+  writeFileSync(join(home, "data", "core-delegation.key"), key.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
+  expect(() => createTokenManager({ home, store })).toThrow(/Ed25519/);
+});
+
+test.skipIf(process.platform === "win32")("refuses accessible or linked secrets on disk", () => {
+  const home = createTempHome();
+  const store = createStore(home);
+  const tokens = createTokenManager({ home, store });
+  tokens.ensureRootCliToken();
+  for (const [file, load] of [
+    ["core-delegation.key", () => createTokenManager({ home, store })],
+    ["root-cli.token", () => tokens.ensureRootCliToken()],
+  ] as const) {
+    const path = join(home, "data", file);
+    chmodSync(path, 0o644);
+    expect(load).toThrow(/owner-only/);
+    rmSync(path);
+    symlinkSync("missing", path);
+    expect(load).toThrow();
+  }
 });

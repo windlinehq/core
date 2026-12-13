@@ -9,12 +9,17 @@ import {
   type KeyObject,
 } from "node:crypto";
 import {
-  chmodSync,
-  existsSync,
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -96,35 +101,65 @@ function extractPluginFromCaller(caller: string): string {
   return pluginName;
 }
 
-function writeFileAtomic0600(filePath: string, content: string): void {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
+function readPrivateFile(path: string): string | undefined {
+  let fd: number;
+  try {
+    if (process.platform === "win32" && lstatSync(path).isSymbolicLink()) {
+      throw new Error(`Refusing to read a symlink at ${path}.`);
+    }
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`Expected a regular file at ${path}.`);
+    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+      throw new Error(`Expected owner-only permissions at ${path}.`);
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function writeFileAtomic0600(filePath: string, content: string, replace: boolean): void {
+  mkdirSync(dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
-  writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
-  chmodSync(tmpPath, 0o600);
-  renameSync(tmpPath, filePath);
+  const fd = openSync(tmpPath, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, content, "utf8");
+      fchmodSync(fd, 0o600);
+    } finally {
+      closeSync(fd);
+    }
+    if (replace) renameSync(tmpPath, filePath);
+    else linkSync(tmpPath, filePath);
+  } finally {
+    rmSync(tmpPath, { force: true });
+  }
 }
 
 function loadOrCreateSigningKey(home: string): { privateKey: KeyObject; publicKey: KeyObject } {
   const keyPath = join(home, "data", "core-delegation.key");
-  if (existsSync(keyPath)) {
-    const stat = lstatSync(keyPath);
-    if (stat.isSymbolicLink()) {
-      throw new Error(`Refusing to load delegation key from symlink: ${keyPath}`);
+  let pem = readPrivateFile(keyPath);
+  if (pem === undefined) {
+    const pair = generateKeyPairSync("ed25519");
+    try {
+      writeFileAtomic0600(keyPath, pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(), false);
+      return pair;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // Another core published its key first.
+      pem = readPrivateFile(keyPath);
+      if (pem === undefined) throw error;
     }
-    if (!stat.isFile()) {
-      throw new Error(`Delegation key path is not a regular file: ${keyPath}`);
-    }
-    const pem = readFileSync(keyPath, "utf8");
-    const privateKey = createPrivateKey(pem);
-    const publicKey = createPublicKey(privateKey);
-    return { privateKey, publicKey };
   }
-
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-  writeFileAtomic0600(keyPath, pem);
-  return { privateKey, publicKey };
+  const privateKey = createPrivateKey(pem);
+  if (privateKey.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 delegation key.");
+  return { privateKey, publicKey: createPublicKey(privateKey) };
 }
 
 function parseClaims(payloadB64: string): DelegationClaims {
@@ -300,24 +335,11 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
 
     ensureRootCliToken(): string {
       const tokenPath = join(home, "data", "root-cli.token");
-      if (existsSync(tokenPath)) {
-        const stat = lstatSync(tokenPath);
-        if (stat.isSymbolicLink()) {
-          throw new Error(`Refusing to read root CLI token from symlink: ${tokenPath}`);
-        }
-        if (!stat.isFile()) {
-          throw new Error(`Root CLI token path is not a regular file: ${tokenPath}`);
-        }
-        const existing = readFileSync(tokenPath, "utf8").trim();
-        if (existing.length > 0) {
-          try {
-            const verified = manager.verify(existing);
-            if (verified.userId === ROOT_USER_ID) {
-              return existing;
-            }
-          } catch {
-            // Existing token is invalid, expired, or revoked; mint a new one below.
-          }
+      const existing = readPrivateFile(tokenPath)?.trim();
+      if (existing) {
+        const row = store.findTokenByHash(hashToken(existing));
+        if (row?.userId === ROOT_USER_ID && row.revokedAt === null && row.expiresAt === null) {
+          return existing;
         }
       }
 
@@ -333,7 +355,13 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
         expiresAt: null,
         revokedAt: null,
       });
-      writeFileAtomic0600(tokenPath, `${rawToken}\n`);
+      try {
+        writeFileAtomic0600(tokenPath, `${rawToken}\n`, existing !== undefined);
+      } catch (error) {
+        store.revokeTokenById(tokenId, now());
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return manager.ensureRootCliToken();
+        throw error;
+      }
       return rawToken;
     },
 
