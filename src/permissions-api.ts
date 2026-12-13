@@ -376,7 +376,8 @@ function createTokensHandle(
       if (!(resolved.authenticatedByToken && inspected?.userId === resolved.userId)) {
         requireActorPermission(resolved, TOKENS_REVOKE, "revoking a delegation");
       }
-      return tokens.revokeDelegation(delegationId, inspected?.userId ?? resolved.userId);
+      // A bare ID has no known owner. Its revocation must outlast the administrator.
+      return tokens.revokeDelegation(delegationId, inspected?.userId ?? ROOT_USER_ID);
     },
   }, checkState);
 }

@@ -561,3 +561,18 @@ for (const { label, slice, key } of [
     });
   });
 }
+
+test("revocation by delegation id survives removal of the revoking administrator", async () => {
+  await withTempHome(async (home) => {
+    await withCore({ home }, ({ permissions, tokens }) => {
+      permissions.createUser("revoker");
+      permissions.grantUserPermission("revoker", "tokens.revoke");
+      const actor = tokens.mint({ userId: "revoker" });
+      const { token } = tokens.mint({ userId: "root" });
+      const signed = tokens.signDelegation({ token, plugin: "agent" });
+      expect(tokens.revokeDelegation(signed.id, actor)).toBe(true);
+      permissions.deleteUser("revoker");
+      expect(() => tokens.verifyDelegation(signed.delegation)).toThrow(/revoked/);
+    });
+  });
+});
