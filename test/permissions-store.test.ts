@@ -116,12 +116,12 @@ describe("permissions-match", () => {
     expect(nodesOverlap("tools.*", "tools.read")).toBe(true);
     expect(nodesOverlap("tools.exec", "tools.*")).toBe(true);
 
-    expect(evaluatePermission("alice", "tools.read", ["tools.*"], ["tools.exec"])).toBe(true);
-    expect(evaluatePermission("alice", "tools.exec", ["tools.*"], ["tools.exec"])).toBe(false);
+    expect(evaluatePermission("member", "tools.read", ["tools.*"], ["tools.exec"])).toBe(true);
+    expect(evaluatePermission("member", "tools.exec", ["tools.*"], ["tools.exec"])).toBe(false);
     // Specific deny prevents holding the broader wildcard
-    expect(evaluatePermission("alice", "tools.*", ["tools.*"], ["tools.exec"])).toBe(false);
+    expect(evaluatePermission("member", "tools.*", ["tools.*"], ["tools.exec"])).toBe(false);
     // Wildcard deny beats specific allow
-    expect(evaluatePermission("alice", "tools.read", ["tools.read"], ["tools.*"])).toBe(false);
+    expect(evaluatePermission("member", "tools.read", ["tools.read"], ["tools.*"])).toBe(false);
     // Root is always allowed even if denies are passed
     expect(evaluatePermission("root", "tools.exec", [], ["*"])).toBe(true);
   });
@@ -157,35 +157,35 @@ describe("permissions-store", () => {
     const home = createTempHome();
     const store = createStore(home);
 
-    store.createUser("alice", "Alice");
+    store.createUser("member", "Member");
     store.createGroup("group-a");
     store.createGroup("group-b");
-    store.addUserToGroup("alice", "group-a");
-    store.addUserToGroup("alice", "group-b");
+    store.addUserToGroup("member", "group-a");
+    store.addUserToGroup("member", "group-b");
 
     // Group A allows, Group B denies -> deny
     store.grantGroupPermission("group-a", "tools.read");
     store.denyGroupPermission("group-b", "tools.read");
-    expect(store.hasPermission("alice", "tools.read")).toBe(false);
+    expect(store.hasPermission("member", "tools.read")).toBe(false);
 
     // User allows, Group denies -> deny
-    store.grantUserPermission("alice", "tools.read");
-    expect(store.hasPermission("alice", "tools.read")).toBe(false);
+    store.grantUserPermission("member", "tools.read");
+    expect(store.hasPermission("member", "tools.read")).toBe(false);
 
     // Remove group deny -> allowed
     store.removeGroupDeny("group-b", "tools.read");
-    expect(store.hasPermission("alice", "tools.read")).toBe(true);
+    expect(store.hasPermission("member", "tools.read")).toBe(true);
 
     // User denies, Group allows -> deny
-    store.denyUserPermission("alice", "tools.read");
-    expect(store.hasPermission("alice", "tools.read")).toBe(false);
+    store.denyUserPermission("member", "tools.read");
+    expect(store.hasPermission("member", "tools.read")).toBe(false);
 
     // Wildcard allow + specific deny blocks both the denied node and the wildcard itself
     store.grantGroupPermission("group-a", "fs.*");
     store.denyGroupPermission("group-b", "fs.write");
-    expect(store.hasPermission("alice", "fs.read")).toBe(true);
-    expect(store.hasPermission("alice", "fs.write")).toBe(false);
-    expect(store.hasPermission("alice", "fs.*")).toBe(false);
+    expect(store.hasPermission("member", "fs.read")).toBe(true);
+    expect(store.hasPermission("member", "fs.write")).toBe(false);
+    expect(store.hasPermission("member", "fs.*")).toBe(false);
 
     // Non-existent user is denied
     expect(store.hasPermission("ghost", "fs.read")).toBe(false);
@@ -195,19 +195,19 @@ describe("permissions-store", () => {
     const home = createTempHome();
     const store = createStore(home);
 
-    store.createUser("alice");
-    store.createUser("bob");
+    store.createUser("member");
+    store.createUser("alternate");
 
-    store.attachAuth("alice", "github", "1001");
-    store.attachAuth("alice", "discord", "9999");
+    store.attachAuth("member", "github", "1001");
+    store.attachAuth("member", "discord", "9999");
 
-    expect(store.resolveAuthAttachment("github", "1001")).toBe("alice");
-    expect(store.resolveAuthAttachment("discord", "9999")).toBe("alice");
-    expect(store.listAuthAttachments("alice")).toHaveLength(2);
+    expect(store.resolveAuthAttachment("github", "1001")).toBe("member");
+    expect(store.resolveAuthAttachment("discord", "9999")).toBe("member");
+    expect(store.listAuthAttachments("member")).toHaveLength(2);
 
     // Duplicate (provider, externalId) rejected for same or different user
-    expect(() => store.attachAuth("bob", "github", "1001")).toThrow();
-    expect(() => store.attachAuth("alice", "github", "1001")).toThrow();
+    expect(() => store.attachAuth("alternate", "github", "1001")).toThrow();
+    expect(() => store.attachAuth("member", "github", "1001")).toThrow();
 
     expect(store.detachAuth("github", "1001")).toBe(true);
     expect(store.resolveAuthAttachment("github", "1001")).toBeNull();
@@ -217,18 +217,18 @@ describe("permissions-store", () => {
     const home = createTempHome();
     const store = createStore(home);
 
-    store.createUser("alice");
-    store.createUser("bob");
+    store.createUser("member");
+    store.createUser("alternate");
 
-    store.attachPrincipal("cli:alice", "alice");
-    expect(store.resolvePrincipal("cli:alice")).toBe("alice");
+    store.attachPrincipal("cli:member", "member");
+    expect(store.resolvePrincipal("cli:member")).toBe("member");
     // Idempotent for same user
-    store.attachPrincipal("cli:alice", "alice");
+    store.attachPrincipal("cli:member", "member");
     // Rejected for different user
-    expect(() => store.attachPrincipal("cli:alice", "bob")).toThrow();
+    expect(() => store.attachPrincipal("cli:member", "alternate")).toThrow();
 
-    expect(store.detachPrincipal("cli:alice")).toBe(true);
-    expect(store.resolvePrincipal("cli:alice")).toBeNull();
+    expect(store.detachPrincipal("cli:member")).toBe(true);
+    expect(store.resolvePrincipal("cli:member")).toBeNull();
   });
 });
 
@@ -236,7 +236,7 @@ describe("tokens and delegations", () => {
   test("mints, hashes in SQLite, verifies, expires, and revokes opaque tokens", () => {
     const home = createTempHome();
     const store = createStore(home);
-    store.createUser("alice");
+    store.createUser("member");
 
     let currentTime = 1_700_000_000_000;
     const tokens = createTokenManager({
@@ -245,9 +245,9 @@ describe("tokens and delegations", () => {
       now: () => currentTime,
     });
 
-    const minted = tokens.mint({ userId: "alice", ttlMs: 60_000, label: "test-tok" });
+    const minted = tokens.mint({ userId: "member", ttlMs: 60_000, label: "test-tok" });
     expect(minted.token.startsWith("wlt_")).toBe(true);
-    expect(minted.userId).toBe("alice");
+    expect(minted.userId).toBe("member");
     expect(minted.expiresAt).toBe(currentTime + 60_000);
 
     // Ensure raw token is NOT stored in SQLite
@@ -263,29 +263,29 @@ describe("tokens and delegations", () => {
     }
 
     const verified = tokens.verify(minted.token);
-    expect(verified.userId).toBe("alice");
+    expect(verified.userId).toBe("member");
     expect(verified.tokenId).toBe(minted.tokenId);
 
     // Reject invalid TTLs
-    expect(() => tokens.mint({ userId: "alice", ttlMs: 0 })).toThrow();
-    expect(() => tokens.mint({ userId: "alice", ttlMs: -100 })).toThrow();
-    expect(() => tokens.mint({ userId: "alice", ttlMs: DEFAULT_TOKEN_MAX_TTL_MS + 1 })).toThrow();
+    expect(() => tokens.mint({ userId: "member", ttlMs: 0 })).toThrow();
+    expect(() => tokens.mint({ userId: "member", ttlMs: -100 })).toThrow();
+    expect(() => tokens.mint({ userId: "member", ttlMs: DEFAULT_TOKEN_MAX_TTL_MS + 1 })).toThrow();
 
     // Expiry via injected clock
     currentTime += 60_000;
     expect(() => tokens.verify(minted.token)).toThrow(/expired/i);
 
     // Revoke by ID
-    const minted2 = tokens.mint({ userId: "alice", ttlMs: DEFAULT_TOKEN_TTL_MS });
+    const minted2 = tokens.mint({ userId: "member", ttlMs: DEFAULT_TOKEN_TTL_MS });
     expect(tokens.findTokenOwner(minted2.tokenId)).toEqual({
       tokenId: minted2.tokenId,
-      userId: "alice",
+      userId: "member",
     });
     expect(tokens.revoke(minted2.tokenId)).toBe(true);
     expect(() => tokens.verify(minted2.token)).toThrow(/revoked/i);
 
     // Revoke by raw token
-    const minted3 = tokens.mint({ userId: "alice", ttlMs: DEFAULT_TOKEN_TTL_MS });
+    const minted3 = tokens.mint({ userId: "member", ttlMs: DEFAULT_TOKEN_TTL_MS });
     expect(tokens.revoke(minted3.token)).toBe(true);
     expect(() => tokens.verify(minted3.token)).toThrow(/revoked/i);
   });
@@ -313,7 +313,7 @@ describe("tokens and delegations", () => {
   test("signs, verifies, caps expiry, and revokes Ed25519 delegations", () => {
     const home = createTempHome();
     const store = createStore(home);
-    store.createUser("alice");
+    store.createUser("member");
 
     let currentTime = 1_700_000_000_000;
     const tokens = createTokenManager({
@@ -328,7 +328,7 @@ describe("tokens and delegations", () => {
       expect(mode).toBe(0o600);
     }
 
-    const userToken = tokens.mint({ userId: "alice", ttlMs: 120_000 });
+    const userToken = tokens.mint({ userId: "member", ttlMs: 120_000 });
 
     // Delegation expiry is capped to token expiry
     const signed = tokens.signDelegation({
@@ -337,7 +337,7 @@ describe("tokens and delegations", () => {
       permissions: ["tools.read", "fs.*"],
       ttlMs: 300_000,
     });
-    expect(signed.userId).toBe("alice");
+    expect(signed.userId).toBe("member");
     expect(signed.plugin).toBe("agent");
     expect(signed.expiresAt).toBe(userToken.expiresAt);
     expect(signed.delegation.startsWith("wld1.")).toBe(true);
@@ -347,7 +347,7 @@ describe("tokens and delegations", () => {
       expectedPlugin: "agent",
       expectedCaller: "plugin:agent:sub",
     });
-    expect(verified.userId).toBe("alice");
+    expect(verified.userId).toBe("member");
     expect(verified.plugin).toBe("agent");
     expect(verified.permissions).toEqual(["tools.read", "fs.*"]);
     expect(Object.getPrototypeOf(verified)).toBeNull();
@@ -387,7 +387,7 @@ describe("tokens and delegations", () => {
     ).toThrow(/signature/i);
 
     // Revoke delegation
-    expect(tokens.revokeDelegation(signed.id, "alice")).toBe(true);
+    expect(tokens.revokeDelegation(signed.id, "member")).toBe(true);
     expect(() => tokens.verifyDelegation(signed.delegation)).toThrow(/revoked/i);
 
     // Sign a second delegation and let it expire

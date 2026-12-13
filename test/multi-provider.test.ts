@@ -115,10 +115,10 @@ test("named calls route to each provider and stamp the caller and nested princip
       for (const name of ["tools-one", "tools-two"]) {
         expect(await context.scopes.call("tools@1", name, "run", spoof, 42)).toEqual(expected(name, "plugin:consumer"));
       }
-      const alice = context.scopes.as("alice");
-      expect(await alice.call("tools@1", "tools-one", "run", spoof, 42)).toEqual(expected("tools-one", "plugin:consumer:alice"));
-      expect(await alice.as("sub").call("tools@1", "tools-two", "run", spoof, 42))
-        .toEqual(expected("tools-two", "plugin:consumer:alice:sub"));
+      const member = context.scopes.as("member");
+      expect(await member.call("tools@1", "tools-one", "run", spoof, 42)).toEqual(expected("tools-one", "plugin:consumer:member"));
+      expect(await member.as("sub").call("tools@1", "tools-two", "run", spoof, 42))
+        .toEqual(expected("tools-two", "plugin:consumer:member:sub"));
       expect(await context.scope("agent@1").call("run", spoof, 42)).toEqual(expected("agent-plugin", "plugin:consumer"));
       expect(await context.scopes.call("agent@1", "agent-plugin", "run", spoof, 42)).toEqual(expected("agent-plugin", "plugin:consumer"));
     } finally {

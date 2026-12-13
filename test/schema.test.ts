@@ -41,7 +41,7 @@ describe("JSON Schema 2020-12 validation", () => {
 
     expect(
       validateJsonSchema(schema, {
-        host: "localhost",
+        host: "service",
         enabled: true,
         nested: { port: 8080 },
         tags: ["a", "b"],
@@ -49,7 +49,7 @@ describe("JSON Schema 2020-12 validation", () => {
     ).toEqual({ valid: true });
 
     const missingRequired = validateJsonSchema(schema, {
-      host: "localhost",
+      host: "service",
       nested: {},
       tags: [],
     });
@@ -59,7 +59,7 @@ describe("JSON Schema 2020-12 validation", () => {
     expect(missingRequired.message).toContain("/nested/port");
 
     const extraProp = validateJsonSchema(schema, {
-      host: "localhost",
+      host: "service",
       nested: { port: 8080 },
       tags: [],
       surprise: 42,
@@ -69,7 +69,7 @@ describe("JSON Schema 2020-12 validation", () => {
     expect(extraProp.message).toContain("surprise");
 
     const badArrayItem = validateJsonSchema(schema, {
-      host: "localhost",
+      host: "service",
       nested: { port: 8080 },
       tags: ["ok", 123],
     });
@@ -115,7 +115,7 @@ describe("JSON Schema 2020-12 validation", () => {
 
     expect(
       validateJsonSchema(defsSchema, {
-        primary: { url: "https://example.com" },
+        primary: { url: "/endpoint" },
         tuple: ["alpha", 1],
         choice: "text",
         either: null,
@@ -123,7 +123,7 @@ describe("JSON Schema 2020-12 validation", () => {
     ).toEqual({ valid: true });
 
     const badTuple = validateJsonSchema(defsSchema, {
-      primary: { url: "https://example.com" },
+      primary: { url: "/endpoint" },
       tuple: ["alpha", "not-an-int"],
       choice: 10,
       either: true,
@@ -265,7 +265,7 @@ describe("JSON Schema 2020-12 validation", () => {
 
   test("isolates distinct schemas that declare the same $id", () => {
     const schemaA: JsonSchema = {
-      $id: "https://windline.test/shared.json",
+      $id: "urn:windline:shared",
       type: "object",
       required: ["mode"],
       properties: {
@@ -274,7 +274,7 @@ describe("JSON Schema 2020-12 validation", () => {
     };
 
     const schemaB: JsonSchema = {
-      $id: "https://windline.test/shared.json",
+      $id: "urn:windline:shared",
       type: "object",
       required: ["mode"],
       properties: {
@@ -301,12 +301,12 @@ describe("JSON Schema 2020-12 validation", () => {
       type: "object",
       $defs: {
         sub: {
-          $id: "https://windline.test/nested.json",
+          $id: "urn:windline:nested",
           type: "string",
         },
       },
       properties: {
-        value: { $ref: "https://windline.test/nested.json" },
+        value: { $ref: "urn:windline:nested" },
       },
     };
 
@@ -314,12 +314,12 @@ describe("JSON Schema 2020-12 validation", () => {
       type: "object",
       $defs: {
         sub: {
-          $id: "https://windline.test/nested.json",
+          $id: "urn:windline:nested",
           type: "integer",
         },
       },
       properties: {
-        value: { $ref: "https://windline.test/nested.json" },
+        value: { $ref: "urn:windline:nested" },
       },
     };
 

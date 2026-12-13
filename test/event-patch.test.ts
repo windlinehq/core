@@ -14,8 +14,8 @@ test("merges nested sibling edits, additions, and deletions without sharing draf
 });
 
 test("equal writes never count as changes or conflict with effective edits", () => {
-  const original = { number: 1, items: [1], nested: { a: true }, caller: "alice" };
-  const draft = { ...original, number: 1, items: [1], nested: { a: true }, caller: "alice" };
+  const original = { number: 1, items: [1], nested: { a: true }, caller: "member" };
+  const draft = { ...original, number: 1, items: [1], nested: { a: true }, caller: "member" };
   draft.items.push(2);
   draft.items.pop();
   expect(diffDraft(original, draft)).toEqual([]);
@@ -81,25 +81,25 @@ test("protects descendants and authorities under the root authority object", () 
   expect(mergeDrafts(delegation, [{ by: "editor", draft: { delegation: { sig: "changed" } } }])).toEqual({
     ok: false, by: "editor", reason: 'Edit hook cannot mutate authority field "delegation".',
   });
-  const original = { authority: { ownerUserId: "alice", label: "old" } };
+  const original = { authority: { ownerUserId: "member", label: "old" } };
   const rejection = { ok: false as const, by: "editor", reason: 'Edit hook cannot mutate authority field "ownerUserId".' };
-  for (const draft of [{ authority: { ownerUserId: "bob" } }, {}, { authority: 3 }, []]) {
+  for (const draft of [{ authority: { ownerUserId: "alternate" } }, {}, { authority: 3 }, []]) {
     expect(mergeDrafts(original, [{ by: "editor", draft }])).toEqual(rejection);
   }
   expect(mergeDrafts({}, [{ by: "editor", draft: original }])).toEqual(rejection);
-  const permitted = { authority: { ownerUserId: "alice", label: "new" } };
+  const permitted = { authority: { ownerUserId: "member", label: "new" } };
   expect(mergeDrafts(original, [{ by: "editor", draft: permitted }])).toEqual({
     ok: true, changed: true, value: permitted,
   });
 });
 
 test("reports authority violations before conflicts in principal order", () => {
-  const original = { caller: "alice", other: 0 };
+  const original = { caller: "member", other: 0 };
   const edits = [
-    { by: "z", draft: { caller: "bob", other: 0 } },
-    { by: "c", draft: { caller: "alice", other: 2 } },
-    { by: "b", draft: { caller: "alice", other: 1 } },
-    { by: "a", draft: { caller: "carol", other: 0 } },
+    { by: "z", draft: { caller: "alternate", other: 0 } },
+    { by: "c", draft: { caller: "member", other: 2 } },
+    { by: "b", draft: { caller: "member", other: 1 } },
+    { by: "a", draft: { caller: "third", other: 0 } },
   ];
   const rejection = { ok: false as const, by: "a", reason: 'Edit hook cannot mutate authority field "caller".' };
   expect(mergeDrafts(original, edits)).toEqual(rejection);

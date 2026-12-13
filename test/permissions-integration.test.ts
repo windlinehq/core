@@ -55,11 +55,11 @@ test("persists SQLite permissions, tokens, and the signing key across restarts",
           expect(core.home).toBe(home);
           expect(core.dbPath).toBe(dbPath);
           const { permissions, tokens } = core;
-          const user = permissions.createUser("alice", { displayName: "Alice" });
+          const user = permissions.createUser("member", { displayName: "Member" });
           const group = permissions.createGroup("readers", { displayName: "Readers" });
           permissions.addUserToGroup(user.id, group.id);
           permissions.attachPrincipal("plugin:agent", user.id);
-          const attachment = permissions.attachAuth(user.id, "oidc", "sub-alice");
+          const attachment = permissions.attachAuth(user.id, "oidc", "sub-member");
           permissions.grantUserPermission(user.id, "notes.read");
           permissions.denyUserPermission(user.id, "tools.exec");
           permissions.grantGroupPermission(group.id, "tools.*");
@@ -85,18 +85,18 @@ test("persists SQLite permissions, tokens, and the signing key across restarts",
 
     expect((await readFile(dbPath)).subarray(0, 16).toString()).toBe("SQLite format 3\0");
     await withCore({ home, now }, async ({ permissions, tokens }) => {
-      expect(permissions.getUser("alice")).toEqual(saved.user);
+      expect(permissions.getUser("member")).toEqual(saved.user);
       expect(permissions.getGroup("readers")).toEqual(saved.group);
-      expect(permissions.getUserGroups("alice")).toEqual(["readers"]);
-      expect(permissions.resolvePrincipal("plugin:agent")).toBe("alice");
-      expect(permissions.resolveAuthAttachment("oidc", "sub-alice")).toBe("alice");
-      expect(permissions.listAuthAttachments("alice")).toEqual([saved.attachment]);
-      expect(permissions.getUserPermissions("alice")).toEqual({ allow: ["notes.read"], deny: ["tools.exec"] });
+      expect(permissions.getUserGroups("member")).toEqual(["readers"]);
+      expect(permissions.resolvePrincipal("plugin:agent")).toBe("member");
+      expect(permissions.resolveAuthAttachment("oidc", "sub-member")).toBe("member");
+      expect(permissions.listAuthAttachments("member")).toEqual([saved.attachment]);
+      expect(permissions.getUserPermissions("member")).toEqual({ allow: ["notes.read"], deny: ["tools.exec"] });
       expect(permissions.getGroupPermissions("readers")).toEqual({ allow: ["tools.*"], deny: ["tools.delete"] });
       expect(permissions.check({ principal: "plugin:agent", permission: "tools.read" }).allowed).toBe(true);
-      expect(permissions.check({ userId: "alice", permission: "tools.exec" }).allowed).toBe(false);
+      expect(permissions.check({ userId: "member", permission: "tools.exec" }).allowed).toBe(false);
       expect(tokens.verify(saved.token.token)).toEqual({
-        userId: "alice", tokenId: saved.token.tokenId, expiresAt: saved.token.expiresAt,
+        userId: "member", tokenId: saved.token.tokenId, expiresAt: saved.token.expiresAt,
       });
       expect(() => tokens.verify(saved.revokedToken.token)).toThrow(/revoked/i);
       expect(await readFile(keyPath, "utf8")).toBe(saved.key);
@@ -121,8 +121,8 @@ test("protects root, attaches multiple auth identities, and applies deny precede
       expect(() => p.deleteUser("root")).toThrow(/built-in user "root"/);
       expect(() => p.denyUserPermission("root", "*")).toThrow(/built-in user "root"/);
 
-      for (const userId of ["root", "alice"]) {
-        if (userId === "alice") p.createUser(userId);
+      for (const userId of ["root", "member"]) {
+        if (userId === "member") p.createUser(userId);
         for (const provider of ["oidc", "sso"]) {
           expect(p.attachAuth(userId, provider, `sub-${userId}`)).toMatchObject({
             userId, provider, externalId: `sub-${userId}`,
@@ -131,7 +131,7 @@ test("protects root, attaches multiple auth identities, and applies deny precede
         }
         expect(p.listAuthAttachments(userId)).toHaveLength(2);
       }
-      expect(() => p.attachAuth("alice", "oidc", "sub-root")).toThrow(/already attached/i);
+      expect(() => p.attachAuth("member", "oidc", "sub-root")).toThrow(/already attached/i);
       expect(p.resolveAuthAttachment("oidc", "sub-root")).toBe("root");
 
       p.createGroup("blocked");
@@ -148,14 +148,14 @@ test("protects root, attaches multiple auth identities, and applies deny precede
       p.grantGroupPermission("allow-tools", "tools.*");
       p.denyGroupPermission("deny-tools", "tools.exec");
       p.denyGroupPermission("deny-tools", "notes.write");
-      p.addUserToGroup("alice", "allow-tools");
-      p.addUserToGroup("alice", "deny-tools");
-      p.grantUserPermission("alice", "notes.write");
-      p.denyUserPermission("alice", "tools.delete");
-      expect(p.check({ userId: "alice", permission: "tools.read" }).allowed).toBe(true);
+      p.addUserToGroup("member", "allow-tools");
+      p.addUserToGroup("member", "deny-tools");
+      p.grantUserPermission("member", "notes.write");
+      p.denyUserPermission("member", "tools.delete");
+      expect(p.check({ userId: "member", permission: "tools.read" }).allowed).toBe(true);
       for (const permission of ["tools.exec", "notes.write", "tools.delete"]) {
-        expect(p.check({ userId: "alice", permission })).toEqual({
-          userId: "alice", allowed: false, reason: "Denied by user permissions.",
+        expect(p.check({ userId: "member", permission })).toEqual({
+          userId: "member", allowed: false, reason: "Denied by user permissions.",
         });
       }
     });
@@ -192,55 +192,55 @@ test("gates plugin administration and limits editors to permissions they hold", 
     await withCore({ home }, async (core) => {
       const { permissions: admin } = core;
       const { permissions: p, tokens } = await pluginContext(directory);
-      for (const userId of ["editor", "alice", "wildcard-editor"]) admin.createUser(userId);
+      for (const userId of ["editor", "member", "wildcard-editor"]) admin.createUser(userId);
       for (const groupId of ["readers", "exec-allowed", "exec-denied"]) admin.createGroup(groupId);
       for (const action of [
         () => p.createUser("unauthorized"),
         () => p.createGroup("unauthorized"),
-        () => p.grantUserPermission("alice", "tools.read"),
-        () => tokens.mint({ userId: "alice" }),
+        () => p.grantUserPermission("member", "tools.read"),
+        () => tokens.mint({ userId: "member" }),
       ]) {
         expect(action).toThrow(/not attached to a user and no actor credentials/);
       }
       expect(() => p.createUser("unauthorized", { actor: { token: "wlt_invalid" } })).toThrow(/Invalid token/);
       expect(admin.getUser("unauthorized")).toBeNull();
       expect(admin.getGroup("unauthorized")).toBeNull();
-      expect(admin.getUserPermissions("alice").allow).toEqual([]);
+      expect(admin.getUserPermissions("member").allow).toEqual([]);
 
       admin.attachPrincipal("plugin:editor", "editor");
       admin.grantUserPermission("editor", "permissions.edit");
       admin.grantUserPermission("editor", "tools.read");
-      admin.denyUserPermission("alice", "tools.exec");
+      admin.denyUserPermission("member", "tools.exec");
       admin.grantGroupPermission("exec-allowed", "tools.exec");
       admin.denyGroupPermission("exec-denied", "tools.exec");
-      admin.addUserToGroup("alice", "exec-denied");
+      admin.addUserToGroup("member", "exec-denied");
 
-      p.grantUserPermission("alice", "tools.read");
+      p.grantUserPermission("member", "tools.read");
       p.grantGroupPermission("readers", "tools.read");
-      expect(admin.getUserPermissions("alice").allow).toEqual(["tools.read"]);
+      expect(admin.getUserPermissions("member").allow).toEqual(["tools.read"]);
       expect(admin.getGroupPermissions("readers").allow).toEqual(["tools.read"]);
       for (const action of [
-        () => p.grantUserPermission("alice", "tools.exec"),
+        () => p.grantUserPermission("member", "tools.exec"),
         () => p.grantGroupPermission("readers", "tools.exec"),
-        () => p.removeUserDeny("alice", "tools.exec"),
+        () => p.removeUserDeny("member", "tools.exec"),
         () => p.removeGroupDeny("exec-denied", "tools.exec"),
-        () => p.addUserToGroup("alice", "exec-allowed"),
-        () => p.removeUserFromGroup("alice", "exec-denied"),
+        () => p.addUserToGroup("member", "exec-allowed"),
+        () => p.removeUserFromGroup("member", "exec-denied"),
         () => p.deleteGroup("exec-denied"),
       ]) {
         expect(action).toThrow(/missing "tools.exec"/);
       }
-      expect(admin.getUserPermissions("alice")).toEqual({ allow: ["tools.read"], deny: ["tools.exec"] });
+      expect(admin.getUserPermissions("member")).toEqual({ allow: ["tools.read"], deny: ["tools.exec"] });
       expect(admin.getGroupPermissions("readers").allow).toEqual(["tools.read"]);
       expect(admin.getGroupPermissions("exec-denied").deny).toEqual(["tools.exec"]);
-      expect(admin.getUserGroups("alice")).toEqual(["exec-denied"]);
+      expect(admin.getUserGroups("member")).toEqual(["exec-denied"]);
 
       admin.grantUserPermission("wildcard-editor", "permissions.edit");
       admin.grantUserPermission("wildcard-editor", "tools.*");
       admin.denyUserPermission("wildcard-editor", "tools.exec");
       const actor = { token: core.tokens.mint({ userId: "wildcard-editor" }).token };
-      p.grantUserPermission("alice", "tools.list", actor);
-      expect(() => p.grantUserPermission("alice", "tools.*", actor)).toThrow(/missing "tools\.\*"/);
+      p.grantUserPermission("member", "tools.list", actor);
+      expect(() => p.grantUserPermission("member", "tools.*", actor)).toThrow(/missing "tools\.\*"/);
       expect(() => p.grantGroupPermission("readers", "tools.*", actor)).toThrow(/missing "tools\.\*"/);
     });
   });
@@ -254,7 +254,7 @@ test("lets an attached auth provider provision a user and issue a login token", 
         const { permissions, tokens } = context;
         let userId = permissions.resolveAuthAttachment("oidc", externalId);
         if (userId === null) {
-          userId = permissions.createUser("alice").id;
+          userId = permissions.createUser("member").id;
           permissions.attachAuth(userId, "oidc", externalId);
         }
         return tokens.mint({ userId });
@@ -272,15 +272,15 @@ test("lets an attached auth provider provision a user and issue a login token", 
       permissions.grantUserPermission("oidc-service", "users.manage");
       permissions.grantUserPermission("oidc-service", "tokens.mint");
       const { scopes } = await pluginContext(client);
-      const first = await scopes.call("auth@1", "oidc", "login", "sub-alice") as MintedToken;
-      const second = await scopes.call("auth@1", "oidc", "login", "sub-alice") as MintedToken;
-      expect(permissions.getUser("alice")?.id).toBe("alice");
-      expect(permissions.resolveAuthAttachment("oidc", "sub-alice")).toBe("alice");
-      expect(permissions.listAuthAttachments("alice")).toHaveLength(1);
+      const first = await scopes.call("auth@1", "oidc", "login", "sub-member") as MintedToken;
+      const second = await scopes.call("auth@1", "oidc", "login", "sub-member") as MintedToken;
+      expect(permissions.getUser("member")?.id).toBe("member");
+      expect(permissions.resolveAuthAttachment("oidc", "sub-member")).toBe("member");
+      expect(permissions.listAuthAttachments("member")).toHaveLength(1);
       expect(second.tokenId).not.toBe(first.tokenId);
       for (const minted of [first, second]) {
         expect(tokens.verify(minted.token)).toEqual({
-          userId: "alice", tokenId: minted.tokenId, expiresAt: minted.expiresAt,
+          userId: "member", tokenId: minted.tokenId, expiresAt: minted.expiresAt,
         });
       }
     });
@@ -294,23 +294,23 @@ test("mints plugin tokens with bounded TTLs and supports self and admin revocati
     await withCore({ home, now: () => clock, tokenDefaultTtlMs: 1000, tokenMaxTtlMs: 5000 }, async (core) => {
       const { permissions: p } = core;
       const { tokens } = await pluginContext(directory);
-      for (const userId of ["issuer", "alice", "revoker"]) p.createUser(userId);
+      for (const userId of ["issuer", "member", "revoker"]) p.createUser(userId);
       p.attachPrincipal("plugin:issuer", "issuer");
       p.grantUserPermission("issuer", "tokens.mint");
       p.grantUserPermission("revoker", "tokens.revoke");
-      const standard = tokens.mint({ userId: "alice" });
-      const custom = tokens.mint({ userId: "alice", ttlMs: 5000 });
+      const standard = tokens.mint({ userId: "member" });
+      const custom = tokens.mint({ userId: "member", ttlMs: 5000 });
       expect(standard.expiresAt).toBe(clock + 1000);
       expect(custom.expiresAt).toBe(clock + 5000);
       for (const minted of [standard, custom]) {
         expect(tokens.verify(minted.token)).toEqual({
-          userId: "alice", tokenId: minted.tokenId, expiresAt: minted.expiresAt,
+          userId: "member", tokenId: minted.tokenId, expiresAt: minted.expiresAt,
         });
       }
-      expect(() => tokens.mint({ userId: "alice", ttlMs: 5001 })).toThrow(/exceeds maximum allowed TTL 5000/);
+      expect(() => tokens.mint({ userId: "member", ttlMs: 5001 })).toThrow(/exceeds maximum allowed TTL 5000/);
 
-      const self = tokens.mint({ userId: "alice" });
-      const removedByAdmin = tokens.mint({ userId: "alice" });
+      const self = tokens.mint({ userId: "member" });
+      const removedByAdmin = tokens.mint({ userId: "member" });
       expect(() => tokens.mint({ userId: "revoker" })).toThrow(/missing "tokens.revoke"/);
       const admin = core.tokens.mint({ userId: "revoker" });
       expect(() => tokens.revoke(self.tokenId, { token: "wlt_invalid" })).toThrow(/Invalid token/);
@@ -358,29 +358,29 @@ test("verifies signed delegations across plugin calls and applies both users' pe
       const agent = await loadPlugin(callers.get("agent")!);
       const other = await loadPlugin(callers.get("other")!);
       const { tokens }: PluginContext = agent.context;
-      p.createUser("alice");
-      p.grantUserPermission("alice", "tools.read");
-      p.grantUserPermission("alice", "tools.list");
-      const alice = core.tokens.mint({ userId: "alice", ttlMs: 5000 });
+      p.createUser("member");
+      p.grantUserPermission("member", "tools.read");
+      p.grantUserPermission("member", "tools.list");
+      const member = core.tokens.mint({ userId: "member", ttlMs: 5000 });
       const signed = tokens.signDelegation({
-        token: alice.token, plugin: "agent", permissions: ["tools.read"], ttlMs: 500,
+        token: member.token, plugin: "agent", permissions: ["tools.read"], ttlMs: 500,
       });
       const { delegation, ...claims } = signed;
       expect(claims).toEqual({
-        id: signed.id, userId: "alice", plugin: "agent", permissions: ["tools.read"],
+        id: signed.id, userId: "member", plugin: "agent", permissions: ["tools.read"],
         issuedAt: clock, expiresAt: clock + 500,
       });
       expect(p.resolvePrincipal("plugin:agent")).toBeNull();
-      expect(await agent.access("tools.read", delegation, "alice")).toEqual({
-        caller: "plugin:agent", verified: claims, result: { allowed: true, userId: "alice" },
+      expect(await agent.access("tools.read", delegation, "member")).toEqual({
+        caller: "plugin:agent", verified: claims, result: { allowed: true, userId: "member" },
       });
-      expect((await agent.access("tools.list", delegation, "alice")).result).toEqual({
-        allowed: false, userId: "alice", reason: "Permission is outside the delegation subset.",
+      expect((await agent.access("tools.list", delegation, "member")).result).toEqual({
+        allowed: false, userId: "member", reason: "Permission is outside the delegation subset.",
       });
       expect((await agent.access("tools.read", delegation, "root")).result).toEqual({
         allowed: false, reason: "Delegation user does not match requested userId.",
       });
-      await expect(other.access("tools.read", delegation, "alice")).rejects.toThrow(/caller mismatch/i);
+      await expect(other.access("tools.read", delegation, "member")).rejects.toThrow(/caller mismatch/i);
       expect(() => tokens.verifyDelegation(delegation, { expectedPlugin: "other" })).toThrow(/plugin mismatch/i);
       expect(() => tokens.signDelegation({ token: "wlt_invalid", plugin: "agent" })).toThrow(/Invalid token/);
 
@@ -394,20 +394,20 @@ test("verifies signed delegations across plugin calls and applies both users' pe
         `${version}.${payload}.${forgedSignature.toString("base64url")}`,
         `${version}.${tamperedPayload}.${signature}`,
       ]) {
-        await expect(agent.access("tools.read", invalid, "alice")).rejects.toThrow(/invalid delegation signature/i);
+        await expect(agent.access("tools.read", invalid, "member")).rejects.toThrow(/invalid delegation signature/i);
       }
 
-      const unrestricted = tokens.signDelegation({ token: alice.token, plugin: "agent" });
+      const unrestricted = tokens.signDelegation({ token: member.token, plugin: "agent" });
       expect(unrestricted.expiresAt).toBe(clock + 1000);
       expect(unrestricted.permissions).toBeUndefined();
-      expect((await agent.access("tools.list", unrestricted.delegation, "alice")).result.allowed).toBe(true);
-      expect((await agent.access("tools.exec", unrestricted.delegation, "alice")).result).toEqual({
-        allowed: false, userId: "alice", reason: "Denied by user permissions.",
+      expect((await agent.access("tools.list", unrestricted.delegation, "member")).result.allowed).toBe(true);
+      expect((await agent.access("tools.exec", unrestricted.delegation, "member")).result).toEqual({
+        allowed: false, userId: "member", reason: "Denied by user permissions.",
       });
-      expect(tokens.revokeDelegation(unrestricted.delegation, { token: alice.token })).toBe(true);
-      await expect(agent.access("tools.list", unrestricted.delegation, "alice")).rejects.toThrow(/revoked/i);
+      expect(tokens.revokeDelegation(unrestricted.delegation, { token: member.token })).toBe(true);
+      await expect(agent.access("tools.list", unrestricted.delegation, "member")).rejects.toThrow(/revoked/i);
       clock = signed.expiresAt;
-      await expect(agent.access("tools.read", delegation, "alice")).rejects.toThrow(/expired/i);
+      await expect(agent.access("tools.read", delegation, "member")).rejects.toThrow(/expired/i);
 
       const root = core.tokens.mint({ userId: "root" });
       const rootDelegation = tokens.signDelegation({

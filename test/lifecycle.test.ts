@@ -77,8 +77,8 @@ test("stopped contexts and saved handles reject calls, including after another s
     `);
     const first = await startCore({ home });
     const { context } = await loadPlugin(directory);
-    const handle = context.scope("example@1").as("alice");
-    expect(await handle.call("who")).toBe("plugin:provider:alice");
+    const handle = context.scope("example@1").as("member");
+    expect(await handle.call("who")).toBe("plugin:provider:member");
 
     await first.stop();
     const second = await startCore({ home });
@@ -164,7 +164,7 @@ test("crash removes a provider, revokes its handles, and keeps a wanted consumer
       export let unloaded = 0;
       export default {
         scopes: { "agent@1": { who(call) { return call.caller; } } },
-        init(value) { context = value; saved = context.scope("context@1").as("alice"); },
+        init(value) { context = value; saved = context.scope("context@1").as("member"); },
         unload() { unloaded++; throw new Error("Unload failed."); },
       };
     `);
@@ -172,7 +172,7 @@ test("crash removes a provider, revokes its handles, and keeps a wanted consumer
       export let wanted;
       export let other;
       export default {
-        init({ scope }) { wanted = scope("agent@1"); other = scope("context@1").as("alice"); },
+        init({ scope }) { wanted = scope("agent@1"); other = scope("context@1").as("member"); },
       };
     `);
     await writePlugin(home, "support", { provides: ["context@1"] }, `
@@ -184,8 +184,8 @@ test("crash removes a provider, revokes its handles, and keeps a wanted consumer
     const dropped = await loadPlugin(provider);
     const { wanted, other } = await loadPlugin(consumer);
     expect(await wanted.call("who")).toBe("plugin:consumer");
-    expect(await dropped.saved.call("who")).toBe("plugin:provider:alice");
-    expect(await other.call("who")).toBe("plugin:consumer:alice");
+    expect(await dropped.saved.call("who")).toBe("plugin:provider:member");
+    expect(await other.call("who")).toBe("plugin:consumer:member");
 
     await core.crash("provider", new Error("Example crash."));
     expect(core.crashed).toEqual([{ name: "provider", reason: "Example crash." }]);
@@ -199,7 +199,7 @@ test("crash removes a provider, revokes its handles, and keeps a wanted consumer
     await expect(wanted.call("who")).rejects.toThrow('No started provider for scope "agent@1".');
     await expect(dropped.saved.call("who")).rejects.toThrow('Plugin "provider" has crashed.');
     await expect(dropped.context.emit("agent@1", "Check", null)).rejects.toThrow('Plugin "provider" has crashed.');
-    expect(await other.call("who")).toBe("plugin:consumer:alice");
+    expect(await other.call("who")).toBe("plugin:consumer:member");
     await core.stop();
     expect(dropped.unloaded).toBe(1);
   });
