@@ -367,7 +367,7 @@ test("verifies signed delegations across plugin calls and applies both users' pe
       });
       const { delegation, ...claims } = signed;
       expect(claims).toEqual({
-        id: signed.id, userId: "member", plugin: "agent", permissions: ["tools.read"],
+        id: expect.stringMatching(/^del_[A-Za-z0-9_-]{22}$/), userId: "member", plugin: "agent", permissions: ["tools.read"],
         issuedAt: clock, expiresAt: clock + 500,
       });
       expect(p.resolvePrincipal("plugin:agent")).toBeNull();
@@ -398,6 +398,7 @@ test("verifies signed delegations across plugin calls and applies both users' pe
       }
 
       const unrestricted = tokens.signDelegation({ token: member.token, plugin: "agent" });
+      expect(unrestricted.id).not.toBe(signed.id);
       expect(unrestricted.expiresAt).toBe(clock + 1000);
       expect(unrestricted.permissions).toBeUndefined();
       expect((await agent.access("tools.list", unrestricted.delegation, "member")).result.allowed).toBe(true);
