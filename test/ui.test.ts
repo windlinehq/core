@@ -256,7 +256,8 @@ test("styled install updates a long safe label and prints a green success line",
     expect(stripAnsi(out[0])).toBe('Installed plugin "installed".');
     expect(out[0]).toContain("\u001b[");
     expect(stderr.text()).toMatch(/[◐◓◑◒]/u);
-    expect(stderr.text()).toContain("Receiving objects 50% (2 MiB at 800 KiB/s)");
+    expect(stripAnsi(stderr.text()).replace(/\s+/g, " "))
+      .toContain("Receiving objects 50% (2 MiB at 800 KiB/s)");
     expect(stderr.text()).toContain("\\u{202e}");
     expect(stderr.text()).not.toContain("\u202e");
   });
