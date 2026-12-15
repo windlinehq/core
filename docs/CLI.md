@@ -23,6 +23,7 @@ The CLI requires an existing home and rejects links at `config.toml` and
 | `windline plugin list` | One line per plugin folder in name order, with its quoted name and manifest status or rejection reason. |
 | `windline plugin install <source>` | The installed plugin's manifest name. |
 | `windline plugin run <plugin> [args...]` | Starts core, passes `root`'s long-lived CLI token directly to the plugin's `run` function, and stops core when it finishes. |
+| `windline plugin <name-or-shortname> [args...]` | Runs the installed plugin's `run` function with the remaining arguments. |
 | `windline schema` | A JSON object keyed by plugin name, with schemas from valid manifests that declare one. |
 | `windline schema <plugin>` | One schema as JSON. A missing or rejected plugin or an absent declaration is an error. |
 
@@ -60,11 +61,23 @@ from the manifest. If that path exists, the install fails. Folder names starting
 with `.install-` are reserved for staging and skipped by `plugin list` and core.
 On success the CLI makes sure `data/<name>/` exists.
 
-`plugin run` starts core on the resolved home, ensures `root`'s long-lived CLI
-token exists in `data/root-cli.token` (mode `0o600`), and calls the target
-plugin's `run({ args, userId: "root", token, context })` method. If the plugin
-returns a numeric exit code, the CLI exits with that code; otherwise it exits
-with 0.
+`plugin <name-or-shortname>` and `plugin run <canonical-name>` start core on
+the resolved home, ensure `root`'s long-lived CLI token exists in
+`data/root-cli.token` (mode `0o600`), and call the target plugin's
+`run({ args, userId: "root", token, context })` method. Arguments are passed
+literally, including command names and flags. Core calls `runPlugin` with the
+plugin's canonical manifest name; it does not remove prefixes from arguments.
+If the plugin returns a numeric exit code, the CLI exits with that code;
+otherwise it exits with 0.
+
+Plugins can declare an optional lowercase `shortname` in `windline.json`.
+Shortname matching is case-sensitive. The `list`, `install`, and `run` words
+remain reserved for their existing CLI commands, so use
+`windline plugin run <canonical-name>` to invoke a plugin whose canonical name
+is one of those words. Explicit `plugin run` looks up only the exact canonical
+name. A direct identifier that matches more than one plugin's canonical name
+or shortname, including a canonical name colliding with another plugin's
+shortname, fails as ambiguous and suggests the explicit form.
 
 `--help` prints usage and exits with code 0. Usage errors go to stderr with
 code 2. Other errors go to stderr with code 1. A completed `plugin list` exits

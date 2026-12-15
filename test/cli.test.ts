@@ -67,6 +67,12 @@ async function invokeCli(args: string[], options: { home?: string }) {
   return { code, out, err };
 }
 
+async function setPluginShortname(directory: string, shortname: string) {
+  const path = join(directory, "windline.json");
+  const manifest = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+  await writeFile(path, JSON.stringify({ ...manifest, shortname }));
+}
+
 async function runReadOnly(args: string[], home: string, options: { home?: string } = { home }) {
   const before = await snapshot(home);
   const result = await invokeCli(args, options);
@@ -487,6 +493,7 @@ test("prints help to stdout and usage errors to stderr", async () => {
     expect(help.out[0]).toContain("windline config set <plugin> <key> <value>");
     expect(help.out[0]).toContain("windline config unset <plugin> <key>");
     expect(help.out[0]).toContain("windline plugin install <source>");
+    expect(help.out[0]).toContain("windline plugin <plugin> [args...]");
     for (const args of [[], ["unknown"], ["config"], ["plugin"], ["config", "unknown"], ["home", "extra"],
       ["config", "show", "ready", "extra"], ["config", "set", "ready", "value"],
       ["config", "unset", "ready", "value", "extra"], ["schema", "ready", "extra"], ["plugin", "list", "extra"],
@@ -553,5 +560,117 @@ test("plugin run treats names and arguments literally and escapes plugin errors"
     expect(await run("runner", ...args)).toEqual({ code: 7, out: [], err: [] });
     expect(await run("runner")).toEqual({ code: 1, out: [], err: ["failed\\u{a}line\\u{1b}[0m"] });
     expect((await loadPlugin(directory)).calls).toEqual([args, []]);
+  });
+});
+
+test("direct plugin commands resolve canonical names and shortnames and preserve arguments", async () => {
+  await withTempHome(async (home) => {
+    const directory = await writePlugin(home, "runner", {}, `
+      export const calls = [];
+      export default {
+        init() {},
+        run({ args }) { calls.push(args); return 7; },
+      };
+    `);
+    await setPluginShortname(directory, "short");
+    const args = ["two words", "$value", "a|b", "--help", "--literal=value"];
+
+    for (const command of [
+      ["plugin", "runner", ...args],
+      ["plugin", "short", ...args],
+      ["plugin", "run", "runner", ...args],
+    ]) {
+      expect(await invokeCli(command, { home })).toEqual({ code: 7, out: [], err: [] });
+    }
+    const differentCase = await invokeCli(["plugin", "SHORT"], { home });
+    expect(differentCase.code).toBe(1);
+    expect(differentCase.err.join("\n")).toContain('No started plugin named "SHORT".');
+    expect((await loadPlugin(directory)).calls).toEqual([args, args, args]);
+    expect((await readFile(join(home, "data", "root-cli.token"), "utf8")).trim()).toMatch(/^wlt_/);
+  });
+});
+
+test("reserved plugin verbs keep their arity and canonical-name escape hatch", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    for (const name of ["list", "install", "run"]) {
+      await writePlugin(home, name, {}, `export default { init() {}, run() { return 6; } };`);
+    }
+
+    const list = await invokeCli(["plugin", "list"], { home });
+    expect(list.code).toBe(0);
+    expect(list.out).toEqual(['"install" ok', '"list" ok', '"run" ok']);
+    for (const args of [["plugin", "list", "extra"], ["plugin", "install"], ["plugin", "install", "source", "extra"], ["plugin", "run"]]) {
+      expect(await invokeCli(args, { home })).toMatchObject({ code: 2, out: [] });
+    }
+    for (const name of ["list", "install", "run"]) {
+      expect(await invokeCli(["plugin", "run", name], { home })).toEqual({ code: 6, out: [], err: [] });
+    }
+  });
+});
+
+test("direct plugin collisions are rejected before startup and explicit run stays exact", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    await writePlugin(home, "claimed", {}, `
+      export default {
+        init() { throw new Error("startup failed"); },
+        run() { throw new Error("failed plugin must not run"); },
+      };
+    `);
+    const runMarker = join(home, "claimed-alias-ran");
+    const unloadMarker = join(home, "claimed-alias-unloaded");
+    const alias = await writePlugin(home, "claimed-alias", {}, `
+      import { writeFile } from "node:fs/promises";
+      export default {
+        init() {},
+        run() { return writeFile(${JSON.stringify(runMarker)}, "ran"); },
+        unload() { return writeFile(${JSON.stringify(unloadMarker)}, "unloaded"); },
+      };
+    `);
+    await setPluginShortname(alias, "claimed");
+
+    const ambiguous = await invokeCli(["plugin", "claimed"], { home });
+    expect(ambiguous.code).toBe(1);
+    expect(ambiguous.err[0]).toContain('Plugin identifier "claimed" is ambiguous.');
+    expect(ambiguous.err[0]).toContain('"claimed-alias"');
+    expect(ambiguous.err[0]).toContain('windline plugin run <canonical-name>');
+    expect(existsSync(unloadMarker)).toBe(false);
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+
+    const exact = await invokeCli(["plugin", "run", "claimed"], { home });
+    expect(exact.code).toBe(1);
+    expect(exact.err.join("\n")).toContain('No started plugin named "claimed".');
+    expect(existsSync(runMarker)).toBe(false);
+    expect(await readFile(unloadMarker, "utf8")).toBe("unloaded");
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+
+    const invalid = await writePlugin(home, "invalid-canonical", { name: "other" });
+    const invalidRunMarker = join(home, "invalid-alias-ran");
+    const invalidUnloadMarker = join(home, "invalid-alias-unloaded");
+    const invalidAlias = await writePlugin(home, "invalid-alias", {}, `
+      import { writeFile } from "node:fs/promises";
+      export default {
+        init() {},
+        run() { return writeFile(${JSON.stringify(invalidRunMarker)}, "ran"); },
+        unload() { return writeFile(${JSON.stringify(invalidUnloadMarker)}, "unloaded"); },
+      };
+    `);
+    await setPluginShortname(invalidAlias, "invalid-canonical");
+
+    const invalidAmbiguous = await invokeCli(["plugin", "invalid-canonical"], { home });
+    expect(invalidAmbiguous.code).toBe(1);
+    expect(invalidAmbiguous.err[0]).toContain('Plugin identifier "invalid-canonical" is ambiguous.');
+    expect(invalidAmbiguous.err[0]).toContain('"invalid-alias"');
+    expect(existsSync(invalidUnloadMarker)).toBe(false);
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+
+    const invalidExact = await invokeCli(["plugin", "run", "invalid-canonical"], { home });
+    expect(invalidExact.code).toBe(1);
+    expect(invalidExact.err.join("\n")).toContain('No started plugin named "invalid-canonical".');
+    expect(existsSync(invalidRunMarker)).toBe(false);
+    expect(await readFile(invalidUnloadMarker, "utf8")).toBe("unloaded");
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+    expect(await readFile(join(invalid, "windline.json"), "utf8")).toContain('"name":"other"');
   });
 });

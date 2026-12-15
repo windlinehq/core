@@ -23,6 +23,7 @@ const usage = `Usage
   windline plugin list
   windline plugin install <source>
   windline plugin run <plugin> [args...]
+  windline plugin <plugin> [args...]
   windline schema [plugin]
   windline --help`;
 
@@ -46,6 +47,32 @@ function pluginListLine(ui: Ui, folder: string, status: string): string {
   return `${ui.pc.bold(safeFolder)} ${ui.pc.red(rejected)}${safeStatus.slice(rejected.length)}`;
 }
 
+async function resolvePluginCommand(home: string, identifier: string): Promise<string> {
+  const matches: string[] = [];
+  for (const folder of await listPluginFolders(home)) {
+    let shortname: string | undefined;
+    try {
+      const { manifest } = await readPluginManifest(home, folder);
+      if ("shortname" in manifest && typeof manifest.shortname === "string") {
+        shortname = manifest.shortname;
+      }
+    } catch {
+      // The folder still reserves its canonical identifier if its manifest is invalid.
+    }
+    if (folder === identifier || shortname === identifier) matches.push(folder);
+  }
+
+  if (matches.length > 1) {
+    const candidates = matches.map((name) => JSON.stringify(name)).join(", ");
+    throw new Error(
+      `Plugin identifier ${JSON.stringify(identifier)} is ambiguous.` +
+      ` It matches ${candidates}.` +
+      ` Use "windline plugin run <canonical-name>" to select one explicitly.`,
+    );
+  }
+  return matches[0] ?? identifier;
+}
+
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
@@ -65,10 +92,13 @@ export async function runCli(
   );
   const install = command === "plugin" && second === "install" && third !== undefined && count === 3;
   const pluginRun = command === "plugin" && second === "run" && third !== undefined && count >= 3;
-  const valid = (command === "home" && count === 1) || validate || edit || install || pluginRun ||
+  const pluginList = command === "plugin" && second === "list" && count === 2;
+  const pluginVerb = command === "plugin" && (second === "list" || second === "install" || second === "run");
+  const pluginCommand = command === "plugin" && second !== undefined && !pluginVerb;
+  const valid = (command === "home" && count === 1) || validate || edit || install || pluginRun || pluginCommand ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
-    (command === "plugin" && second === "list" && count === 2) ||
+    pluginList ||
     (command === "schema" && (count === 1 || count === 2));
   if (!valid) {
     const message = styledUsage(ui);
@@ -136,10 +166,12 @@ export async function runCli(
     }
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
-    if (pluginRun) {
+    if (pluginRun || pluginCommand) {
+      const pluginName = pluginRun ? third! : await resolvePluginCommand(home, second!);
+      const pluginArgs = args.slice(pluginRun ? 3 : 2);
       const core = await startCore({ home, log: (line) => io.err(terminalLine(line)) });
       try {
-        return await core.runPlugin(third, args.slice(3));
+        return await core.runPlugin(pluginName, pluginArgs);
       } finally {
         await core.stop();
       }
@@ -183,7 +215,7 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = errorMessage(error);
-    const displayMessage = install || edit || pluginRun ? terminalLine(message) : message;
+    const displayMessage = install || edit || pluginRun || pluginCommand ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
     return 1;
   }

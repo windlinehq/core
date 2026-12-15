@@ -23,6 +23,7 @@ const usage = [
   "  windline plugin list",
   "  windline plugin install <source>",
   "  windline plugin run <plugin> [args...]",
+  "  windline plugin <plugin> [args...]",
   "  windline schema [plugin]",
   "  windline --help",
 ].join("\n");
@@ -114,7 +115,12 @@ async function withFakeGit(root: string, script: string, run: () => Promise<void
 
 async function prepareHome(home: string) {
   await ensureHome(home);
-  await writePlugin(home, "ready", { config: schema });
+  await writePlugin(home, "ready", { config: schema }, `
+    export default {
+      init() {},
+      run({ args }) { return args[0] === "--help" && args[1] === "two words" ? 5 : 0; },
+    };
+  `);
   await writePlugin(home, "invalid", { name: "other" });
   await writeFile(join(home, "config.toml"), '[ready]\nlabel = "fixture"\n');
 }
@@ -143,6 +149,9 @@ test("all commands keep today's text with an injected non-TTY UI", async () => {
       [["config", "set", "ready", "enabled", "true"], 0, [], []],
       [["config", "unset", "ready", "enabled"], 0, [], []],
       [["plugin", "install", repo], 0, ['Installed plugin "installed".'], []],
+      [["plugin", "ready", "--help", "two words"], 5, [], [
+        'Plugin "invalid" rejected. Plugin folder "invalid", field "name". Must match the plugin folder name.',
+      ]],
       [["config", "show", "missing"], 1, [], ['No config table for plugin "missing".']],
       [["schema", "missing"], 1, [], ['Unknown plugin "missing".']],
       [["unknown"], 2, [], [usage]],
