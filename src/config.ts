@@ -16,6 +16,7 @@ const NativeError = Error;
 const NativeTypeError = TypeError;
 const parseToml = Bun.TOML.parse;
 export const MAX_CONFIG_BYTES = 1024 * 1024;
+const MAX_CONFIG_DEPTH = 128;
 
 type TemporalConstructor = { prototype: { toString(): string } };
 const temporal = (globalThis as typeof globalThis & {
@@ -51,9 +52,36 @@ export function parseConfig(bytes: Buffer): object {
     throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
   }
   try {
-    return parseToml(bytes);
+    const config = parseToml(bytes);
+    assertConfigDepth(config);
+    return config;
   } catch (error) {
     throw new NativeError(`Invalid config.toml. ${errorMessage(error)}`);
+  }
+}
+
+function assertConfigDepth(config: object): void {
+  const pending: { value: unknown; depth: number }[] = [{ value: config, depth: 0 }];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    const value = current.value;
+    if (value === null || typeof value !== "object") continue;
+
+    const array = arrayIsArray(value);
+    if (!array) {
+      const prototype = objectGetPrototypeOf(value);
+      if (prototype !== objectPrototype && prototype !== null) continue;
+    }
+
+    const depth = current.depth + 1;
+    if (depth > MAX_CONFIG_DEPTH) {
+      throw new NativeError(`Config nesting exceeds the ${MAX_CONFIG_DEPTH}-level limit.`);
+    }
+    const keys = objectKeys(value);
+    for (let index = 0; index < keys.length; index++) {
+      const field = objectGetOwnPropertyDescriptor(value, keys[index])!.value;
+      pending.push({ value: field, depth });
+    }
   }
 }
 

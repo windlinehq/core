@@ -245,6 +245,11 @@ test("rejects oversized and deeply nested config files before importing plugins"
     await writeFile(path, Buffer.alloc(1024 * 1024 + 1, 0x20));
     await expect(startCore({ home })).rejects.toThrow("Invalid config.toml. File exceeds the 1 MiB limit.");
 
+    const tooDeep = `[example]\nvalue = ${"[".repeat(256)}0${"]".repeat(256)}`;
+    await writeFile(path, tooDeep);
+    await expect(startCore({ home })).rejects.toThrow("Config nesting exceeds the 128-level limit.");
+    expect(existsSync(join(directory, "imported"))).toBe(false);
+
     const deep = `[example]\nvalue = ${"[".repeat(50_000)}0${"]".repeat(50_000)}`;
     await writeFile(path, deep);
     await expect(startCore({ home })).rejects.toThrow("Invalid config.toml.");
