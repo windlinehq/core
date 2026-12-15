@@ -1,9 +1,11 @@
 # Windline CLI
 
 The `windline` bin in `package.json` runs with Bun. From this checkout, run
-`bun bin/windline.ts --help` to see the commands. The CLI uses `WINDLINE_HOME`
-or defaults to the user's `.windline` home directory. Tests can call `runCli`
-with an explicit home.
+`bun bin/windline.ts --help` to see the commands. To install Core and place a
+launcher in `~/.local/bin`, use the platform installer described in
+[INSTALL.md](./INSTALL.md). The CLI uses `WINDLINE_HOME` or defaults to the
+user's `.windline` home directory. Tests can call `runCli` with an explicit
+home.
 
 The CLI requires an existing home and rejects links at `config.toml` and
 `plugins/` when it uses those paths. The `home`, `config path`, `config show`,
