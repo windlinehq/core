@@ -4,6 +4,8 @@ import type { PluginManifest, ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
 
 const scopeRefPattern = /^[a-z][a-z0-9-]*@[1-9][0-9]*$/;
+const pluginShortnamePattern = /^[a-z][a-z0-9-]*$/;
+const reservedPluginShortnames: ReadonlySet<string> = new Set(["list", "install", "run"]);
 export const pluginStagingPrefix = ".install-";
 export const CORE_LIFECYCLE_HOOKS: ReadonlySet<string> = new Set([
   "core:PluginKIA",
@@ -66,16 +68,23 @@ async function readManifest(home: string, folder: string, matchFolderName: boole
   }
   if (!isObject(fields)) invalid("windline.json", "Expected a JSON object.");
 
-  const allowed = ["name", "entry", "provides", "require", "want", "hooks", "permissions", "config"];
+  const allowed = ["name", "shortname", "entry", "provides", "require", "want", "hooks", "permissions", "config"];
   for (const field of Object.keys(fields)) {
     if (!allowed.includes(field)) invalid(field, "Unknown field.");
   }
 
-  const { name, entry, config } = fields;
+  const { name, shortname, entry, config } = fields;
   const entryExtensions = [".ts", ".js"];
   if (typeof name !== "string") invalid("name", "Expected a string.");
   if (matchFolderName && name !== folder) invalid("name", "Must match the plugin folder name.");
   if (!matchFolderName) checkName(name);
+  if (shortname !== undefined) {
+    if (typeof shortname !== "string") invalid("shortname", "Expected a string.");
+    if (!pluginShortnamePattern.test(shortname)) {
+      invalid("shortname", "Expected a lowercase CLI identifier starting with a letter and containing only lowercase letters, digits, or hyphens.");
+    }
+    if (reservedPluginShortnames.has(shortname)) invalid("shortname", "Reserved shortname.");
+  }
   if (typeof entry !== "string" || win32.parse(entry).root || !entryExtensions.includes(extname(entry))) {
     invalid("entry", "Expected a relative path to a .ts or .js file.");
   }
@@ -110,6 +119,7 @@ async function readManifest(home: string, folder: string, matchFolderName: boole
 
   const manifest = {
     name,
+    ...(shortname === undefined ? {} : { shortname }),
     entry,
     provides: scopes("provides", fields.provides),
     require: scopes("require", fields.require),

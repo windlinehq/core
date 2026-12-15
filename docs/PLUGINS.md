@@ -11,6 +11,11 @@ Core scans directories under the Windline home `plugins/` folder for a regular
 Each manifest is a JSON object with these fields.
 
 - `name` must match the plugin folder name and pass the data directory name rule.
+- `shortname` is optional. When present, it is a CLI identifier that starts
+  with a lowercase letter and contains only lowercase letters, digits, and
+  hyphens. The names `list`, `install`, and `run` are reserved. The CLI uses
+  it as an alternate plugin identifier. It does not change the plugin's
+  identity, folder, permissions, config slice, or scope addressing.
 - `entry` is a relative path to a `.ts` or `.js` file. Both the path and its
   resolved target must stay inside the plugin folder and use one of those
   extensions.

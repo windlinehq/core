@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginManifest } from "@windline/sdk";
-import { readPluginManifest } from "../src/manifest";
+import { readPluginManifest, readStagedPluginManifest } from "../src/manifest";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("reads a manifest with a nested entry and every optional field", async () => {
   await withTempHome(async (home) => {
     const fields = {
       name: "example",
+      shortname: "ex-2",
       entry: "src/main.js",
       provides: ["example@2", "search-2@1"],
       require: ["example@1"],
@@ -48,6 +49,13 @@ const invalidManifests: [string, string, string, Record<string, unknown> | [] | 
   ["a list as the manifest", "windline.json", "Expected a JSON object", []],
   ["a missing name", "name", "Expected a string", { name: undefined }],
   ["a name mismatch", "name", "Must match the plugin folder name", { name: "other" }],
+  ["a non-string shortname", "shortname", "Expected a string", { shortname: 1 }],
+  ["an uppercase shortname", "shortname", "Expected a lowercase CLI identifier", { shortname: "Example" }],
+  ["a shortname starting with a digit", "shortname", "Expected a lowercase CLI identifier", { shortname: "1example" }],
+  ["a shortname with an underscore", "shortname", "Expected a lowercase CLI identifier", { shortname: "example_name" }],
+  ["the reserved list shortname", "shortname", "Reserved shortname", { shortname: "list" }],
+  ["the reserved install shortname", "shortname", "Reserved shortname", { shortname: "install" }],
+  ["the reserved run shortname", "shortname", "Reserved shortname", { shortname: "run" }],
   ["a missing entry", "entry", "Expected a relative path", { entry: undefined }],
   ["an unsupported entry extension", "entry", "Expected a relative path", { entry: "main.json" }],
   ["an absolute entry path", "entry", "Expected a relative path", { entry: "/example.ts" }],
@@ -98,6 +106,40 @@ test("applies the data directory name rule to the manifest name", async () => {
   await withTempHome(async (home) => {
     await expect(readPluginManifest(home, "example.")).rejects.toThrow(
       'Plugin folder "example.", field "name". Invalid plugin name',
+    );
+  });
+});
+
+test("validates shortnames in staged manifests without changing canonical plugin identity", async () => {
+  await withTempHome(async (home) => {
+    const stagingFolder = ".install-example-123";
+    const directory = join(home, "plugins", stagingFolder);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "windline.json"), JSON.stringify({
+      name: "example-plugin",
+      shortname: "example",
+      entry: "main.ts",
+    }));
+    await writeFile(join(directory, "main.ts"), "export default { init() {} };");
+
+    const { manifest } = await readStagedPluginManifest(home, stagingFolder);
+    expect(manifest.name).toBe("example-plugin");
+    expect(manifest.shortname).toBe("example");
+  });
+
+  await withTempHome(async (home) => {
+    const stagingFolder = ".install-example-123";
+    const directory = join(home, "plugins", stagingFolder);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "windline.json"), JSON.stringify({
+      name: "example-plugin",
+      shortname: "Run",
+      entry: "main.ts",
+    }));
+    await writeFile(join(directory, "main.ts"), "export default { init() {} };");
+
+    await expect(readStagedPluginManifest(home, stagingFolder)).rejects.toThrow(
+      `Plugin folder "${stagingFolder}", field "shortname". Expected a lowercase CLI identifier`,
     );
   });
 });
