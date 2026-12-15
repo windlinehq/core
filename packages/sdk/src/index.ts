@@ -195,6 +195,7 @@ export {
   INFERENCE_SCOPE_REF,
 } from "./scopes/inference.js";
 export type {
+  CompactionOwner as InferenceCompactionOwner,
   CompactionReport,
   ContextHandoff,
   HandoffAttachmentRefPart,
@@ -207,6 +208,9 @@ export type {
   HandoffPrevious,
   InferenceAttachmentResolver,
   InferenceCompactionEvent,
+  InferenceCompactOptions,
+  InferenceCompactRequest,
+  InferenceCompactResult,
   InferenceError,
   InferenceErrorCode,
   InferenceEventMap,
@@ -299,6 +303,7 @@ export {
   AGENT_SCOPE_REF,
 } from "./scopes/agent.js";
 export type {
+  CompactionOwner,
   AgentAuthOptions,
   AgentCompactEndResult,
   AgentCompactEvent,

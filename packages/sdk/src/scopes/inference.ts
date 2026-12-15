@@ -33,7 +33,28 @@ export interface ProviderCapabilities {
   unmediatedNativeTools: NativeToolInfo[];
   triggersOwnCompaction: boolean;
   exposesCompactionBoundary: boolean;
+  supportsNativeCompaction?: boolean;
 }
+
+export type CompactionOwner = "plugin" | "harness";
+
+export interface InferenceCompactRequest {
+  handoff: ContextHandoff;
+  model: string;
+  runId?: string;
+  ownerUserId?: string;
+  workspaceDir?: string;
+  trigger: "auto" | "overflow" | "manual";
+  instructions?: string;
+}
+
+export interface InferenceCompactOptions {
+  signal?: AbortSignal;
+}
+
+export type InferenceCompactResult =
+  | { status: "compacted"; report: CompactionReport }
+  | { status: "unavailable" };
 
 export interface InferenceToolSpec {
   name: string;
@@ -76,7 +97,14 @@ export type InferenceMessagePart =
       errorCode?: ToolErrorCode;
       cancelled?: boolean;
     }
-  | { type: "compaction"; summary: string; coversThroughMessageId: string };
+  | {
+      type: "compaction";
+      owner: CompactionOwner;
+      provider?: string;
+      ownerPluginId?: string;
+      summary?: string | null;
+      coversThroughMessageId: string;
+    };
 
 export interface InferenceMessage {
   id: string;
@@ -147,7 +175,8 @@ export interface ContextHandoff {
   target: ModelRef;
   previous?: HandoffPrevious;
   entries: HandoffEntry[];
-  input: { fromEntryId: string };
+  /** run() always sets this. Between-turn compact() omits it because there is no new input. */
+  input?: { fromEntryId: string };
   tools: InferenceToolSpec[];
   systemPromptHash?: string;
   estimates?: HandoffEstimates;
@@ -160,7 +189,10 @@ export interface InferenceAttachmentResolver {
 
 /** Provider-triggered compaction report delivered privately to the caller (never on core events). */
 export interface CompactionReport {
-  summary: string;
+  owner: "harness";
+  provider: string;
+  ownerPluginId?: string;
+  summary?: string | null;
   coversThroughMessageId: string;
   tokensBefore?: number;
   tokensAfter?: number;
@@ -273,6 +305,7 @@ export interface InferenceScope {
   getCapabilities(): Promise<ProviderCapabilities>;
   listModels(): Promise<ModelInfo[]>;
   run(req: InferenceRunRequest, opts?: InferenceRunOptions): Promise<InferenceRunResult>;
+  compact?(req: InferenceCompactRequest, opts?: InferenceCompactOptions): Promise<InferenceCompactResult>;
 }
 
 /** Provider-side implementation contract for inference@1 (leading CallInfo stamped by core). */
@@ -310,6 +343,7 @@ export interface InferenceRunEndSummary {
 
 /** Redacted public payload for inference@1:Compaction. */
 export interface InferenceCompactionEvent {
+  owner: "harness";
   provider: string;
   runId?: string;
   caller: string;

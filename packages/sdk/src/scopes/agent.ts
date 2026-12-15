@@ -65,6 +65,7 @@ export interface SessionOwnerInfo {
 
 export type MessageRole = "user" | "assistant" | "tool";
 export type MessageKind = "user" | "internal" | "compaction";
+export type CompactionOwner = "plugin" | "harness";
 
 export type MessagePart =
   | { type: "text"; text: string }
@@ -90,8 +91,11 @@ export type MessagePart =
   | {
       type: "compaction";
       compactionId: CompactionId;
+      owner: CompactionOwner;
+      provider?: string;
+      ownerPluginId?: string;
       coversThroughMessageId: MessageId;
-      summary: string;
+      summary?: string | null;
     }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string };
 
@@ -163,6 +167,8 @@ export type TurnStreamDelta =
   | {
       type: "compaction";
       compactionId: CompactionId;
+      owner: "harness";
+      provider: string;
       coversThroughMessageId: MessageId;
       trigger: "provider";
     }
@@ -198,7 +204,7 @@ export type TurnDeltaMeta =
       cancelled?: boolean;
     }
   | { type: "usage"; usage: TokenUsage }
-  | { type: "compaction"; compactionId: CompactionId; trigger: "provider" };
+  | { type: "compaction"; compactionId: CompactionId; owner: "harness"; provider: string; trigger: "provider" };
 
 /** Context supplied by triggers@1 when executing a trigger action in an attached session. */
 export interface TriggerExecutionContext {
@@ -418,8 +424,11 @@ export interface CompactSessionOptions {
 
 export interface CompactSessionResult {
   compactionId: CompactionId;
+  owner: CompactionOwner;
+  provider?: string;
+  ownerPluginId?: string;
   coversThroughMessageId: MessageId;
-  summary: string;
+  summary?: string | null;
   tokensBefore?: number;
   tokensAfter?: number;
 }
@@ -742,12 +751,18 @@ export interface AgentCompactEvent {
   trigger: CompactionTrigger;
   messageCount: number;
   model?: ModelRef;
+  owner: CompactionOwner;
+  provider?: string;
+  ownerPluginId?: string;
   ownerUserId: string;
   caller: string;
 }
 
 export interface AgentCompactEndResult {
   compactionId: CompactionId;
+  owner: CompactionOwner;
+  provider?: string;
+  ownerPluginId?: string;
   coversThroughMessageId: MessageId;
   trigger: CompactionTrigger;
   tokensBefore?: number;
