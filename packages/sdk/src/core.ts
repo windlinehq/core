@@ -233,6 +233,7 @@ export interface TokensHandle {
 
 export interface PluginManifest {
   name: string;
+  shortname?: string;
   entry: string;
   provides?: ScopeRef[];
   require?: ScopeRef[];
