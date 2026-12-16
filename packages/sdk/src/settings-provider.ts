@@ -720,6 +720,9 @@ export function createSettingsProvider(context: PluginContext, options: Settings
           for (const [id, entry] of session.draft) {
             const item = inputs.get(id);
             if (!item) continue;
+            if (item.disabled) {
+              return withSnapshotFailure("DISABLED", current, item.disabledReason ?? "This setting is disabled.");
+            }
             if (entry.clear) {
               if (item.required) {
                 session.issues = issuesForClear(item);

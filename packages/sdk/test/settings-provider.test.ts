@@ -157,6 +157,74 @@ test("configured drafts stay private while live edits commit immediately and sav
   }
 });
 
+test("saving a staged clear is blocked if the setting becomes disabled", async () => {
+  let committed = "configured value";
+  let disabled = false;
+  const commits: Array<Record<string, unknown>> = [];
+  const { context, events } = setupContext();
+  const provider = createSettingsProvider(context, {
+    title: "Availability",
+    items: () => [
+      {
+        kind: "input",
+        id: "setting",
+        label: "Setting",
+        mode: "configured",
+        type: "text",
+        value: committed,
+        ...(disabled ? { disabled: true, disabledReason: "Setting is unavailable." } : {}),
+      },
+    ],
+    commit(patch) {
+      commits.push(structuredClone(patch));
+      if (patch.setting === undefined) committed = "";
+      else committed = String(patch.setting);
+    },
+  });
+  try {
+    const opened = await provider.scope.open(call, access);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const staged = await provider.scope.change(call, {
+      ...access,
+      sessionId: opened.snapshot.sessionId,
+      revision: opened.snapshot.revision,
+      inputId: "setting",
+      mode: "configured",
+      op: "clear",
+    });
+    expect(staged.ok).toBe(true);
+    if (!staged.ok) return;
+    expect(staged.snapshot.dirty).toEqual(["setting"]);
+
+    disabled = true;
+    const refreshed = await provider.scope.refresh(call, {
+      ...access,
+      sessionId: opened.snapshot.sessionId,
+    });
+    expect(refreshed.ok).toBe(true);
+    if (!refreshed.ok) return;
+    expect(refreshed.snapshot.items[0]).toMatchObject({ disabled: true, disabledReason: "Setting is unavailable." });
+
+    const saved = await provider.scope.save(call, {
+      ...access,
+      sessionId: opened.snapshot.sessionId,
+      revision: refreshed.snapshot.revision,
+    });
+    expect(saved).toMatchObject({ ok: false, code: "DISABLED" });
+    if ("snapshot" in saved) {
+      expect(saved.snapshot.dirty).toEqual(["setting"]);
+      expect(saved.snapshot.items[0]).toMatchObject({ disabled: true, disabledReason: "Setting is unavailable." });
+      expect(saved.snapshot.items[0]).not.toHaveProperty("value");
+    }
+    expect(committed).toBe("configured value");
+    expect(commits).toEqual([]);
+    expect(events).toEqual([]);
+  } finally {
+    provider.dispose();
+  }
+});
+
 test("conflicts block save until a fresh edit acknowledges the latest baseline", async () => {
   const { provider, committed } = setup({ model: "small" });
   try {
