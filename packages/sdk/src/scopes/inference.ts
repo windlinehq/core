@@ -283,6 +283,16 @@ export interface InferenceRunRequest {
 
 export interface InferenceRunOptions {
   tools?: InferenceToolBridge;
+  /** Ask the caller to approve one native operation. Only an explicit true grants consent. */
+  requestApproval?: (
+    request: { prompt: string; toolCallId?: string; metadata?: Record<string, unknown> },
+    signal?: AbortSignal,
+  ) => Promise<boolean>;
+  /** Ask a non-secret question. Returns a selected label, free text, or undefined on cancellation. */
+  requestUserInput?: (
+    request: { prompt: string; toolCallId: string; options?: { label: string; description?: string }[] },
+    signal?: AbortSignal,
+  ) => Promise<string | undefined>;
   attachments?: InferenceAttachmentResolver;
   onEvent?: (event: InferenceStreamEvent) => void;
   signal?: AbortSignal;
