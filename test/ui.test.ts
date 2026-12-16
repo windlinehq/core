@@ -15,6 +15,9 @@ const schemaJson = JSON.stringify(schema, null, 2);
 const usage = [
   "Usage",
   "  windline home",
+  "  windline update",
+  "  windline runtime [start|stop|restart]",
+  "  windline service <install|uninstall|start|stop|restart>",
   "  windline config path",
   "  windline config show [plugin]",
   "  windline config validate",

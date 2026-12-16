@@ -8,13 +8,19 @@ import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { installPlugin, parsePluginSource } from "./plugin-install";
 import { formatGitProgress } from "./git-progress";
+import { runtimeCommand } from "./runtime";
+import { serviceCommand } from "./service";
 import { validateJsonSchema } from "./schema";
 import { withProgress } from "./spinner";
+import { updateRepositories } from "./update";
 import { createUi } from "./ui";
 import type { Ui } from "./ui";
 
 const usage = `Usage
   windline home
+  windline update
+  windline runtime [start|stop|restart]
+  windline service <install|uninstall|start|stop|restart>
   windline config path
   windline config show [plugin]
   windline config validate
@@ -73,6 +79,16 @@ async function resolvePluginCommand(home: string, identifier: string): Promise<s
   return matches[0] ?? identifier;
 }
 
+async function checkHome(home: string) {
+  const directory = await stat(home).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") {
+      throw new Error(`Windline home does not exist at ${JSON.stringify(home)}.`);
+    }
+    throw error;
+  });
+  if (!directory.isDirectory()) throw new Error(`Windline home at ${JSON.stringify(home)} must be a directory.`);
+}
+
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
@@ -95,7 +111,13 @@ export async function runCli(
   const pluginList = command === "plugin" && second === "list" && count === 2;
   const pluginVerb = command === "plugin" && (second === "list" || second === "install" || second === "run");
   const pluginCommand = command === "plugin" && second !== undefined && !pluginVerb;
-  const valid = (command === "home" && count === 1) || validate || edit || install || pluginRun || pluginCommand ||
+  const update = command === "update" && count === 1;
+  const lifecycle = second === "start" || second === "stop" || second === "restart";
+  const runtimeHome = command === "runtime" && second === "start" && third === "--home" && count === 4 && key !== "";
+  const runtime = command === "runtime" && (count === 1 || (lifecycle && count === 2) || runtimeHome);
+  const service = command === "service" && count === 2 && (lifecycle || second === "install" || second === "uninstall");
+  const valid = update || runtime || service || validate || edit || install || pluginRun || pluginCommand ||
+    (command === "home" && count === 1) ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
     pluginList ||
@@ -108,15 +130,19 @@ export async function runCli(
 
   try {
     const repo = install ? parsePluginSource(third) : undefined;
-    const home = resolveHome(options);
-    const directory = await stat(home).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") {
-        throw new Error(`Windline home does not exist at ${JSON.stringify(home)}.`);
-      }
-      throw error;
-    });
-    if (!directory.isDirectory()) throw new Error(`Windline home at ${JSON.stringify(home)} must be a directory.`);
+    const home = resolveHome(runtimeHome ? { home: key } : options);
+    if (!service || second === "install") await checkHome(home);
 
+    if (runtime) {
+      await runtimeCommand(home, lifecycle ? second : "start", io);
+      return 0;
+    }
+    if (service) {
+      serviceCommand(second, home);
+      const status = { install: "installed", uninstall: "uninstalled", start: "started", stop: "stopped", restart: "restarted" };
+      io.out(ui.pc.green(`Windline service ${status[second]}.`));
+      return 0;
+    }
     if (command === "home") {
       io.out(home);
       return 0;
@@ -166,6 +192,7 @@ export async function runCli(
     }
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
+    if (update) return await updateRepositories(home, ui, line => io.out(line), options?.stallMs);
     if (pluginRun || pluginCommand) {
       const pluginName = pluginRun ? third! : await resolvePluginCommand(home, second!);
       const pluginArgs = args.slice(pluginRun ? 3 : 2);
@@ -215,7 +242,8 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = errorMessage(error);
-    const displayMessage = install || edit || pluginRun || pluginCommand ? terminalLine(message) : message;
+    const sanitize = install || edit || pluginRun || pluginCommand || update || runtime || service;
+    const displayMessage = sanitize ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
     return 1;
   }

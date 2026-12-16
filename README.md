@@ -34,3 +34,12 @@ home, and makes `windline` available from `~/.local/bin`. Re-running it updates
 a clean Core checkout with a fast-forward pull. See [the install guide](docs/INSTALL.md)
 for PATH setup, Windows symlink details, and the optional `--stash` / `-Stash`
 switch for saving local changes before an update.
+
+## Run and update
+
+Run `windline runtime` in the foreground, or use `windline service install`
+to run it in the background now and at sign-in. Use `windline update` to
+refresh the CLI, Core and installed plugins. It saves local changes in Git stashes.
+Restart with `windline runtime restart` or `windline service restart` to
+load the changes. See the [CLI guide](docs/CLI.md) for service management
+and stash recovery.

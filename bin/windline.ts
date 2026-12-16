@@ -10,3 +10,6 @@ process.exitCode = await runCli(args, {
   },
   err: console.error,
 });
+
+// A plugin can leave active handles behind even after its unload hook returns.
+if (args[0] === "runtime") process.exit(process.exitCode);

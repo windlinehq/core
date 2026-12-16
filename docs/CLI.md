@@ -7,13 +7,21 @@ launcher in `~/.local/bin`, use the platform installer described in
 user's `.windline` home directory. Tests can call `runCli` with an explicit
 home.
 
-The CLI requires an existing home and rejects links at `config.toml` and
-`plugins/` when it uses those paths. The `home`, `config path`, `config show`,
+The CLI requires an existing home except when controlling or removing an
+installed service. It rejects links at `config.toml` and `plugins/` when it
+uses those paths. The `home`, `config path`, `config show`,
 `config validate`, `plugin list`, and `schema` commands are read-only.
 
 | Command | Output |
 | --- | --- |
 | `windline home` | Resolved home path. |
+| `windline update` | Pulls Core and installed plugin checkouts. Prints one result per checkout and any saved stash IDs. |
+| `windline runtime` or `windline runtime start` | Runs Core and its plugins in this terminal until stopped. |
+| `windline runtime stop` | Stops the runtime for this home and waits for shutdown. |
+| `windline runtime restart` | Stops the current runtime, if any, then starts a new one in this terminal. |
+| `windline service install` | Registers a per-user background service and starts it immediately. |
+| `windline service start`, `stop`, `restart` | Controls the installed service through the platform's service manager. |
+| `windline service uninstall` | Stops the service and removes its registration. |
 | `windline config path` | Path to `config.toml`, even if the file is missing. |
 | `windline config show` | UTF-8 text of `config.toml`, with comments and line endings as written. |
 | `windline config show <plugin>` | The named TOML table as indented JSON. An absent table is an error. The plugin need not be installed. |
@@ -26,6 +34,64 @@ The CLI requires an existing home and rejects links at `config.toml` and
 | `windline plugin <name-or-shortname> [args...]` | Runs the installed plugin's `run` function with the remaining arguments. |
 | `windline schema` | A JSON object keyed by plugin name, with schemas from valid manifests that declare one. |
 | `windline schema <plugin>` | One schema as JSON. A missing or rejected plugin or an absent declaration is an error. |
+
+## Updating checkouts
+
+`windline update` pulls the Core checkout that supplies the installed CLI.
+If `WINDLINE_HOME` selects another home, it also pulls that home's Core
+checkout when present. A shared checkout is updated only once. The
+`core (CLI)` row includes installing locked Bun dependencies, rebuilding the
+SDK and checking that the updated CLI can print help. These steps run even
+when Git is already up to date so a failed build can be retried. The next
+`windline` invocation uses the refreshed CLI through the existing launcher.
+
+The updater discovers plugins in the selected home's `plugins/` folders
+that contain a regular `windline.json`. It skips staging folders,
+directory links, and plugins without a Git checkout. Each checkout must be
+its own Git root. The command never pulls a parent repository containing
+the home. It runs up to four independent pulls at once and serializes
+worktrees that share Git metadata.
+
+**Local changes are stashed before pulling.** Windline saves tracked and
+untracked changes in the affected repository and prints the stash hash,
+even if the subsequent pull fails. Changes stay in the stash until you
+restore them. From that checkout, use `git stash list` to inspect stashes
+and `git stash apply --index <hash>` to restore one with its staged changes.
+
+Pulls are fast-forward only and use the current branch's upstream. Git runs
+noninteractively with the same hook and configuration restrictions as
+`plugin install`. Repositories without a remote or upstream are skipped.
+A detached HEAD, an in-progress Git operation, or a failed pull marks that
+checkout as failed. Other checkouts still run. The command exits with code 1
+if any checkout failed. It leaves the running process alone. Restart the
+runtime or service to load changes.
+
+## Running Windline
+
+Use `windline runtime` for foreground operation. Ctrl+C, SIGTERM and
+`windline runtime stop` request a clean shutdown, including plugin unload
+hooks. Only one CLI runtime can own a home at a time. A second start fails
+and stopping an idle home succeeds. `windline runtime start --home <dir>`
+can pin the home explicitly, as the Windows task does.
+
+Use `windline service install` to run Windline in the background at sign-in.
+Stop any foreground runtime for that home first. Installation records the
+current Bun executable, CLI path and Windline home. The service runs
+`windline runtime start` under your account.
+
+| Platform | Registration |
+| --- | --- |
+| Linux | systemd user unit `windline.service` in `$XDG_CONFIG_HOME/systemd/user` or `~/.config/systemd/user` |
+| macOS | launchd agent `~/Library/LaunchAgents/hq.windline.runtime.plist` |
+| Windows | Task Scheduler sign-in task `Windline-<user SID>` |
+
+There is one service per user. Use `windline service restart` after updates
+to keep it under the service manager. `windline service stop` leaves the
+sign-in registration in place. Uninstall and reinstall to change the
+service's home or executable paths. Uninstall preserves your plugins,
+configuration and data.
+
+## Configuration and plugin commands
 
 `config set` and `config unset` take bare TOML keys (ASCII letters, digits,
 underscores, and hyphens). A plugin's top-level table header can use bare or
