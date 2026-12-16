@@ -341,3 +341,117 @@ test("competing secret drafts conflict without exposing either secret", async ()
     provider.dispose();
   }
 });
+
+test("actions acknowledge secret rotations across sessions without exposing secret values", async () => {
+  let committedSecret = "original-secret-bytes";
+  const events: unknown[] = [];
+  const provider = createSettingsProvider(contextFor("secret-action-provider", {
+    emit: (_ref, _event, data) => { events.push(data); },
+  }), {
+    title: "Credentials",
+    items: () => [
+      { kind: "input", id: "api-key", label: "API key", mode: "configured", type: "secret", isSet: committedSecret !== "" },
+      { kind: "action", id: "refresh-status", label: "Refresh status" },
+      { kind: "action", id: "rotate-key", label: "Rotate API key" },
+    ],
+    commit: (patch) => { committedSecret = String(patch["api-key"] ?? ""); },
+    action: async (id) => {
+      if (id !== "rotate-key") return;
+      committedSecret = "rotated-secret-bytes";
+      return { changedSecretIds: ["api-key"] };
+    },
+  });
+
+  try {
+    const first = await provider.scope.open(call, access);
+    const second = await provider.scope.open(call, access);
+    expect(first.ok && second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+
+    const firstDraft = await provider.scope.change(call, {
+      ...access, sessionId: first.snapshot.sessionId, revision: first.snapshot.revision,
+      inputId: "api-key", mode: "configured", op: "set", value: "first-replacement-secret",
+    });
+    const secondDraft = await provider.scope.change(call, {
+      ...access, sessionId: second.snapshot.sessionId, revision: second.snapshot.revision,
+      inputId: "api-key", mode: "configured", op: "set", value: "second-replacement-secret",
+    });
+    expect(firstDraft.ok && secondDraft.ok).toBe(true);
+    if (!firstDraft.ok || !secondDraft.ok) return;
+
+    const unrelatedAction = await provider.scope.action(call, {
+      ...access, sessionId: first.snapshot.sessionId, revision: firstDraft.snapshot.revision,
+      actionId: "refresh-status",
+    });
+    expect(unrelatedAction.ok).toBe(true);
+    if (!unrelatedAction.ok) return;
+    expect(unrelatedAction.snapshot.conflicts).toEqual([]);
+
+    const rotation = await provider.scope.action(call, {
+      ...access, sessionId: first.snapshot.sessionId, revision: unrelatedAction.snapshot.revision,
+      actionId: "rotate-key",
+    });
+    expect(rotation.ok).toBe(true);
+    if (!rotation.ok) return;
+    expect(rotation.snapshot.conflicts).toEqual(["api-key"]);
+    expect(rotation.snapshot.items).toContainEqual(expect.objectContaining({ id: "api-key", isSet: true, pending: "replace" }));
+    expect(await provider.scope.save(call, {
+      ...access, sessionId: first.snapshot.sessionId, revision: rotation.snapshot.revision,
+    })).toMatchObject({ ok: false, code: "CONFLICT" });
+
+    const refreshedSecond = await provider.scope.refresh(call, { ...access, sessionId: second.snapshot.sessionId });
+    expect(refreshedSecond.ok).toBe(true);
+    if (!refreshedSecond.ok) return;
+    expect(refreshedSecond.snapshot.conflicts).toEqual(["api-key"]);
+    expect(refreshedSecond.snapshot.items).toContainEqual(expect.objectContaining({ id: "api-key", isSet: true, pending: "replace" }));
+    expect(refreshedSecond.snapshot.items).toContainEqual(expect.objectContaining({
+      kind: "display", id: "api-key__current_value", text: "The saved secret changed. Its value is hidden.",
+    }));
+    expect(await provider.scope.save(call, {
+      ...access, sessionId: second.snapshot.sessionId, revision: refreshedSecond.snapshot.revision,
+    })).toMatchObject({ ok: false, code: "CONFLICT" });
+
+    const firstAcknowledged = await provider.scope.change(call, {
+      ...access, sessionId: first.snapshot.sessionId, revision: rotation.snapshot.revision,
+      inputId: "api-key", mode: "configured", op: "set", value: "first-replacement-secret",
+    });
+    expect(firstAcknowledged.ok).toBe(true);
+    if (!firstAcknowledged.ok) return;
+    expect(firstAcknowledged.snapshot.conflicts).toEqual([]);
+    const firstSaved = await provider.scope.save(call, {
+      ...access, sessionId: first.snapshot.sessionId, revision: firstAcknowledged.snapshot.revision,
+    });
+    expect(firstSaved.ok).toBe(true);
+    expect(committedSecret).toBe("first-replacement-secret");
+
+    const secondAfterFirstSave = await provider.scope.refresh(call, { ...access, sessionId: second.snapshot.sessionId });
+    expect(secondAfterFirstSave.ok).toBe(true);
+    if (!secondAfterFirstSave.ok) return;
+    expect(secondAfterFirstSave.snapshot.conflicts).toEqual(["api-key"]);
+    const secondAcknowledged = await provider.scope.change(call, {
+      ...access, sessionId: second.snapshot.sessionId, revision: secondAfterFirstSave.snapshot.revision,
+      inputId: "api-key", mode: "configured", op: "set", value: "second-replacement-secret",
+    });
+    expect(secondAcknowledged.ok).toBe(true);
+    if (!secondAcknowledged.ok) return;
+    const secondSaved = await provider.scope.save(call, {
+      ...access, sessionId: second.snapshot.sessionId, revision: secondAcknowledged.snapshot.revision,
+    });
+    expect(secondSaved.ok).toBe(true);
+    expect(committedSecret).toBe("second-replacement-secret");
+
+    const visibleResults: Array<SettingsResult | unknown> = [
+      first, second, firstDraft, secondDraft, unrelatedAction, rotation, refreshedSecond,
+      firstAcknowledged, firstSaved, secondAfterFirstSave, secondAcknowledged, secondSaved, events,
+    ];
+    for (const result of visibleResults) {
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain("original-secret-bytes");
+      expect(serialized).not.toContain("rotated-secret-bytes");
+      expect(serialized).not.toContain("first-replacement-secret");
+      expect(serialized).not.toContain("second-replacement-secret");
+    }
+  } finally {
+    provider.dispose();
+  }
+});

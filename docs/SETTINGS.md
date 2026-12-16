@@ -34,13 +34,34 @@ and the actual value semantics stay with the plugin.
 | `items(draft)` | Return the full current committed tree. `draft` contains this session's configured patch and can update dependent options. Keep returned input values committed; the helper overlays the draft. |
 | `commit(patch)` | Persist the provided replacement values atomically. An own patch key with `undefined` clears that value. |
 | `validate?(patch)` | Return issues for a proposed patch. |
-| `action?(id)` | Run the selected action after the provider checks its permission and confirmation. |
+| `action?(id)` | Run the selected action after the provider checks its permission and confirmation. Return `changedSecretIds` for secrets the action replaces or clears. |
 | `idleTimeoutMs?` | Set the session idle timeout, up to 24 hours. |
+
+Actions that change secrets must explicitly acknowledge those inputs:
+
+```ts
+action: async (id) => {
+  await rotateCredentials(id);
+  return { changedSecretIds: ["api-key"] };
+},
+```
+
+The provider marks drafts for the listed secret inputs as conflicted across
+open sessions, even when a rotated secret remains set. A fresh edit at the
+latest revision acknowledges the new baseline before Save. Actions that do not
+change secrets can keep returning `void` or return an empty
+`changedSecretIds` array; they do not create secret conflicts. This explicit
+signal is needed because snapshots expose only whether a secret is set, not
+whether its bytes changed. The action result is consumed internally and is
+never included in snapshots, events, or hook results. Return only input IDs,
+never secret values.
 
 ## Public types
 
 `@windline/sdk` exports `SettingsScope` for consumers and
-`SettingsScopeProvider` for implementations. Item types are `SettingInput`,
+`SettingsScopeProvider` for implementations. `SettingsActionResult` describes
+the optional secret-change acknowledgement returned by an action callback.
+Item types are `SettingInput`,
 `SettingDisplay`, `SettingAction`, and `SettingGroup`, combined as
 `SettingsItem`. `ValueSpec` describes text, multiline text, booleans, numbers,
 selects, multiselects, paths, durations, dates, times, datetimes, lists, and
@@ -103,6 +124,12 @@ draft, and let the user review the competing value. A fresh edit against the
 latest revision acknowledges the latest baseline for that input. Discard uses
 current committed values. Removing an input from the tree must not silently
 save or erase a hidden dirty change.
+
+For secrets, the baseline contains only `isSet`. Provider actions that rotate,
+replace, or clear a secret must return its ID in `changedSecretIds`; the SDK
+uses that acknowledgement to flag any matching dirty drafts without reading or
+retaining the secret value. Conflict displays and all settings replies keep the
+secret hidden.
 
 An action cannot save or discard pending edits. If an action declares
 `confirmation`, the client presents its explanation and sends

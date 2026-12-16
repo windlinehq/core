@@ -6,6 +6,11 @@ import { assertSettingsItems, sameSettingValue, validateSettingValue } from "./s
 /** Values submitted to a settings provider. An own key with `undefined` clears that setting. */
 export type SettingsPatch = Readonly<Record<string, SettingValue | undefined>>;
 
+/** Acknowledges secret inputs changed by a settings action without exposing secret values. */
+export interface SettingsActionResult {
+  changedSecretIds: readonly string[];
+}
+
 export interface SettingsProviderOptions {
   title: string;
   /** Return committed values and options. `draft` contains only this session's staged edits. */
@@ -13,7 +18,11 @@ export interface SettingsProviderOptions {
   /** Persist only the submitted keys. An undefined value clears its setting. */
   commit(patch: SettingsPatch): void | Promise<void>;
   validate?(patch: SettingsPatch): SettingsIssue[] | Promise<SettingsIssue[]>;
-  action?(id: string): void | Promise<void>;
+  /**
+   * Run the selected action. Return changedSecretIds when it replaces or clears secrets,
+   * including rotations where the secret remains set. Existing actions may return void.
+   */
+  action?(id: string): void | SettingsActionResult | Promise<void | SettingsActionResult>;
   idleTimeoutMs?: number;
 }
 
@@ -210,6 +219,19 @@ function sameBaseline(left: Baseline, right: Baseline): boolean {
 
 function inputIsSecret(input: SettingInput): boolean {
   return input.type === "secret";
+}
+
+function actionChangedSecretIds(result: void | SettingsActionResult): ReadonlySet<string> | undefined {
+  if (result === undefined) return undefined;
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !Array.isArray(result.changedSecretIds) ||
+    !result.changedSecretIds.every((id) => typeof id === "string")
+  ) {
+    throw new TypeError("Settings action returned an invalid secret change acknowledgement.");
+  }
+  return new Set(result.changedSecretIds);
 }
 
 function snapshotResult(snapshot: SettingsSnapshot): SettingsResult {
@@ -858,13 +880,20 @@ export function createSettingsProvider(context: PluginContext, options: Settings
           }
           if (!options.action) return failure("UNAVAILABLE", "This settings provider does not support actions.");
           if (!active()) return failure("UNAVAILABLE", "Settings provider is unavailable.");
+          let actionResult: void | SettingsActionResult;
           try {
-            await options.action(actionId);
+            actionResult = await options.action(actionId);
             actionFinished = true;
           } catch {
             return failure("OUTCOME_UNKNOWN", "The action did not report whether it completed.");
           }
-          await syncAllSessions();
+          let changedSecretIds: ReadonlySet<string> | undefined;
+          try {
+            changedSecretIds = actionChangedSecretIds(actionResult);
+          } catch {
+            return failure("OUTCOME_UNKNOWN", "The action completed without a valid change acknowledgement.");
+          }
+          await syncAllSessions(changedSecretIds);
           shouldEmit = true;
           return snapshotResult(await createSnapshot(session));
         } catch {
