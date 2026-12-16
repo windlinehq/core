@@ -250,7 +250,7 @@ test("dependent choices validate on save while a live edit succeeds independentl
       ...access, sessionId: opened.snapshot.sessionId, revision: live.snapshot.revision,
     });
     expect(invalidSave).toMatchObject({ ok: false, code: "INVALID" });
-    if (invalidSave.ok) return;
+    if (invalidSave.ok || invalidSave.code !== "INVALID") return;
     expect(invalidSave.snapshot.dirty).toEqual(["provider"]);
     expect(committed.provider).toBe("local");
 
