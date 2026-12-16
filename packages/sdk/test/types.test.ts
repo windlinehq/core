@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type {
   AgentScopeProvider,
+  Availability,
   AuthScopeProvider,
   CallInfo,
   ContextHandoff,
@@ -8,14 +9,27 @@ import type {
   DeliveryMode,
   InferenceRunRequest,
   InferenceScopeProvider,
+  ItemBase,
   ModelInfo,
   ModelRef,
+  Option,
   PluginDefinition,
   ReasoningEffort,
   ScopeContractMap,
   ScopeImplementation,
   ScopeProviderMap,
   SecretScopeProvider,
+  SettingAction,
+  SettingDisplay,
+  SettingGroup,
+  SettingInput,
+  SettingValue,
+  SettingsIssue,
+  SettingsItem,
+  SettingsSnapshot,
+  SettingsScopeProvider,
+  Tone,
+  ValueSpec,
   SecretSelector,
   ToolResult,
   ToolsScopeProvider,
@@ -32,8 +46,41 @@ const _checkSecretProvider: AssertAssignable<SecretScopeProvider, ScopeImplement
 const _checkAgentProvider: AssertAssignable<AgentScopeProvider, ScopeImplementation> = true;
 const _checkContextProvider: AssertAssignable<ContextScopeProvider, ScopeImplementation> = true;
 const _checkTriggersProvider: AssertAssignable<TriggersScopeProvider, ScopeImplementation> = true;
+const _checkSettingsProvider: AssertAssignable<SettingsScopeProvider, ScopeImplementation> = true;
 
-// Compile-time check: ScopeContractMap and ScopeProviderMap cover all seven scopes.
+const settingValue: SettingValue = { enabled: true, model: "small" };
+const settingOption: Option = { value: "small", label: "Small" };
+const settingSpec: ValueSpec = { type: "select", options: [settingOption] };
+const settingInput: SettingInput = {
+  kind: "input",
+  id: "model",
+  label: "Model",
+  mode: "configured",
+  type: "select",
+  options: [settingOption],
+  value: "small",
+};
+const settingDisplay: SettingDisplay = { kind: "display", id: "quota", label: "Quota", type: "stat", value: 3 };
+const settingAction: SettingAction = { kind: "action", id: "test", label: "Test connection" };
+const settingGroup: SettingGroup = { kind: "group", id: "general", label: "General", items: [settingInput] };
+const settingItem: SettingsItem = settingGroup;
+const settingIssue: SettingsIssue = { inputId: "model", message: "Choose a model." };
+const settingTone: Tone = "warning";
+const itemBase: ItemBase = { id: "model", label: "Model" };
+const settingAvailability: Availability = { disabled: true, disabledReason: "Managed by policy." };
+const settingSnapshot: SettingsSnapshot = {
+  sessionId: "session_1",
+  title: "Inference",
+  sequence: 1,
+  revision: 1,
+  items: [settingGroup, settingDisplay, settingAction],
+  dirty: [],
+  conflicts: [],
+  issues: [settingIssue],
+  restartPending: false,
+};
+
+// Compile-time check: ScopeContractMap and ScopeProviderMap cover all eight scopes.
 type ExpectedScopeRefs =
   | "agent@1"
   | "context@1"
@@ -41,7 +88,8 @@ type ExpectedScopeRefs =
   | "auth@1"
   | "inference@1"
   | "tools@1"
-  | "secret@1";
+  | "secret@1"
+  | "settings@1";
 
 const _checkContractKeys: AssertAssignable<ExpectedScopeRefs, keyof ScopeContractMap> = true;
 const _checkProviderKeys: AssertAssignable<ExpectedScopeRefs, keyof ScopeProviderMap> = true;
@@ -144,6 +192,7 @@ test("type-level contract assertions compile cleanly", () => {
   expect(_checkAgentProvider).toBe(true);
   expect(_checkContextProvider).toBe(true);
   expect(_checkTriggersProvider).toBe(true);
+  expect(_checkSettingsProvider).toBe(true);
   expect(_checkContractKeys).toBe(true);
   expect(_checkProviderKeys).toBe(true);
   expect(_validDelivery).toBe("queue");
@@ -153,6 +202,16 @@ test("type-level contract assertions compile cleanly", () => {
   expect(modelInfo.supportsTools).toBe(true);
   expect(result.content).toHaveLength(1);
   expect(runReq.handoff?.version).toBe(1);
+  expect(settingSpec.type).toBe("select");
+  expect(settingInput.value).toBe("small");
+  expect(settingDisplay.value).toBe(3);
+  expect(settingAction.kind).toBe("action");
+  expect(settingItem.id).toBe("general");
+  expect(settingSnapshot.issues[0].message).toBe("Choose a model.");
+  expect(settingValue.enabled).toBe(true);
+  expect(settingTone).toBe("warning");
+  expect(itemBase.label).toBe("Model");
+  expect(settingAvailability.disabled).toBe(true);
   expect(pluginDef.scopes?.["auth@1"]).toBe(authProvider);
   void _invalidDelivery;
   void _invalidEffort;

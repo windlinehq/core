@@ -109,7 +109,7 @@ The SDK exports a read-only `scopes` catalog. Each entry has `name`, `version`,
 and `cardinality`:
 
 - Single-provider (`"single"`): `agent@1`, `context@1`, `triggers@1`.
-- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`.
+- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`, `settings@1`.
 
 An unlisted scope name defaults to `"single"`. Cardinality applies to the scope
 name across versions. One plugin can provide `agent@1` and `agent@2`. If two
@@ -150,6 +150,15 @@ checks refs and implementations after import and before `init`.
 
 Core stamps every scope call with a frozen null-prototype `CallInfo` object
 `{ caller }` as the first argument to the provider method.
+
+`settings@1` defines methods for opening, refreshing, editing, saving,
+discarding, invoking actions, and closing a provider-owned settings session.
+Providers own validation, persistence, access checks, and their settings tree.
+See [Settings scope](SETTINGS.md) for the method contract, permissions, and
+event declaration. The SDK exports `SETTINGS_EVENT_SCHEMAS` and
+`SETTINGS_EDITABLE_FIELDS`; merge both maps into a provider definition's
+`eventSchemas` and `editableFields` fields. A `settings@1:Changed` event has an
+empty payload and is only a hint for clients to refresh.
 
 ## Events and hooks
 

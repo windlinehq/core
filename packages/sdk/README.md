@@ -18,7 +18,7 @@ npm install @windline/sdk
 
 ## Scopes
 
-The exported `scopes` catalog is deeply frozen and lists all seven `@1` scopes with their cardinality:
+The exported `scopes` catalog is deeply frozen and lists all eight `@1` scopes with their cardinality:
 
 | Scope | Cardinality | Role |
 | --- | --- | --- |
@@ -29,6 +29,13 @@ The exported `scopes` catalog is deeply frozen and lists all seven `@1` scopes w
 | `inference@1` | `multiple` | Stateless model inference (`run()` with plain messages or `ContextHandoff`), model discovery, and capabilities |
 | `tools@1` | `multiple` | Tool discovery, schema definition, and invocation |
 | `secret@1` | `multiple` | Plugin and user secret storage, retrieval, metadata lookup, and rotation |
+| `settings@1` | `multiple` | Provider-owned settings trees, drafts, saves, live changes, and actions |
+
+`settings@1` defines the wire contract for provider-owned settings trees and
+editing sessions. The SDK also exports `createSettingsProvider` for providers
+that want its delegation checks, session handling, and event notifications.
+See the [core settings scope guide](../../docs/SETTINGS.md) for its options,
+method contract, event declarations, and permission helpers.
 
 ## Usage
 
@@ -79,13 +86,30 @@ import {
   inferencePermissions,
   mintTokenPermissionNode,
   secretPermissions,
+  SETTINGS_EDITABLE_FIELDS,
+  SETTINGS_EVENT_SCHEMAS,
+  settingsPermissions,
 } from "@windline/sdk";
 
 const sessionWrite = agentPermissions.sessionWrite("sess_01");
 const providerRun = inferencePermissions.providerRun("windline-codex");
 const mintNode = mintTokenPermissionNode("oidc:alice@example.com");
 const secretRead = secretPermissions.plugin("windline-anthropic", "read");
+const settingsWrite = settingsPermissions.write("windline-anthropic");
 const editable = AGENT_EDITABLE_FIELDS;
+```
+
+Settings providers can declare the standard empty `Changed` event directly in
+their plugin definitions:
+
+```ts
+import { SETTINGS_EDITABLE_FIELDS, SETTINGS_EVENT_SCHEMAS } from "@windline/sdk";
+
+export default {
+  eventSchemas: { ...SETTINGS_EVENT_SCHEMAS },
+  editableFields: { ...SETTINGS_EDITABLE_FIELDS },
+  // scopes and init ...
+};
 ```
 
 ## License

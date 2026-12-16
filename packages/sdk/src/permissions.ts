@@ -265,6 +265,22 @@ export const triggersPermissions = Object.freeze({
   externalDeliver: "triggers.external.deliver",
 } as const);
 
+export const settingsPermissions = Object.freeze({
+  all: "settings.*",
+  providersAll(provider: string): string {
+    return `settings.providers.${encodePermissionSegment(provider)}.*`;
+  },
+  read(provider: string): string {
+    return `settings.providers.${encodePermissionSegment(provider)}.read`;
+  },
+  write(provider: string): string {
+    return `settings.providers.${encodePermissionSegment(provider)}.write`;
+  },
+  action(provider: string, actionId: string): string {
+    return `settings.providers.${encodePermissionSegment(provider)}.action.${encodePermissionSegment(actionId)}`;
+  },
+} as const);
+
 export const permissions = Object.freeze({
   core: corePermissions,
   auth: authPermissions,
@@ -274,4 +290,5 @@ export const permissions = Object.freeze({
   secret: secretPermissions,
   tools: toolsPermissions,
   triggers: triggersPermissions,
+  settings: settingsPermissions,
 } as const);

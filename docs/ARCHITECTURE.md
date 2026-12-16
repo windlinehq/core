@@ -129,7 +129,7 @@ Old versions are supported through an **adapter pattern**:
 Scope metadata in `@windline/sdk` declares each scope's cardinality:
 
 - Single-provider (`"single"`): `agent@1`, `context@1`, `triggers@1`. Scopes not listed in the catalog also default to `"single"`. If two plugins provide the same single-provider scope (at any version), boot fails naming both plugins before any import or init.
-- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`. Multiple providers may run side by side.
+- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`, `settings@1`. Multiple providers may run side by side.
 
 Consumers call single-provider scopes through `context.scope(ref).call(method, ...args)` and address multi-provider scopes through `context.scopes.providers(ref)` (stably sorted by plugin name) and `context.scopes.call(ref, providerName, method, ...args)`. Calling a multi-provider scope without a provider name fails with an error. Both handles support `.as(suffix)` for nested caller principals.
 

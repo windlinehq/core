@@ -15,6 +15,7 @@ import {
   mintTokenPermissionNode,
   permissions,
   secretPermissions,
+  settingsPermissions,
   toolsPermissions,
   triggersPermissions,
 } from "../src/index.js";
@@ -98,7 +99,7 @@ test("core and auth permission helpers build valid nodes", () => {
   }
 });
 
-test("all seven scope permission node helpers produce valid nodes", () => {
+test("scope permission node helpers produce valid nodes", () => {
   const generated = [
     agentPermissions.all,
     agentPermissions.projectsRead,
@@ -139,6 +140,12 @@ test("all seven scope permission node helpers produce valid nodes", () => {
     triggersPermissions.fire,
     triggersPermissions.externalDeliver,
 
+    settingsPermissions.all,
+    settingsPermissions.providersAll("windline-anthropic"),
+    settingsPermissions.read("windline-anthropic"),
+    settingsPermissions.write("windline-anthropic"),
+    settingsPermissions.action("windline-anthropic", "test-connection"),
+
     secretPermissions.all,
     secretPermissions.pluginAll("windline-anthropic"),
     secretPermissions.userAll("oidc:alice@example.com"),
@@ -161,6 +168,11 @@ test("all seven scope permission node helpers produce valid nodes", () => {
   expect(() => agentPermissions.sessionRead("bad.session")).toThrow(/Invalid sessionId/);
   expect(inferencePermissions.providerRun("windline-codex")).toBe("inference.providers.windline-codex.run");
   expect(inferencePermissions.providerRun("a.b_c")).toBe("inference.providers.a_2Eb_5Fc.run");
+  expect(settingsPermissions.read("provider.name")).toBe("settings.providers.provider_2Ename.read");
+  expect(settingsPermissions.write("provider.name")).toBe("settings.providers.provider_2Ename.write");
+  expect(settingsPermissions.action("provider.name", "test_connection")).toBe(
+    "settings.providers.provider_2Ename.action.test_5Fconnection",
+  );
   expect(secretPermissions.forScope({ kind: "plugin", plugin: "windline-anthropic" }, "read")).toBe(
     "secret.plugin.windline-anthropic.read",
   );
@@ -178,6 +190,7 @@ test("all seven scope permission node helpers produce valid nodes", () => {
   expect(permissions.secret).toBe(secretPermissions);
   expect(permissions.tools).toBe(toolsPermissions);
   expect(permissions.triggers).toBe(triggersPermissions);
+  expect(permissions.settings).toBe(settingsPermissions);
   expect(permissions.auth).toBe(authPermissions);
   expect(permissions.core).toBe(corePermissions);
 });
