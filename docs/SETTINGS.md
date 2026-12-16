@@ -16,8 +16,9 @@ store. File-only settings can be shown as disabled with an explanation.
 The SDK exports `createSettingsProvider(context, options)` to build a protected
 `settings@1` implementation. Pass a title, an `items(draft)` callback, and an
 atomic `commit(patch)` callback. Optional callbacks validate a patch and run an
-action. `items` returns the current tree, with the supplied draft overlaid for
-that session. The result exposes `scope`, `changed()`, and `dispose()`. Use
+action. `items` returns the current committed tree and uses the draft argument
+to update dependent options; the helper overlays staged values for display.
+The result exposes `scope`, `changed()`, and `dispose()`. Use
 `scope` as the implementation for the provider's `settings@1` definition,
 `changed()` after externally committed state changes, and `dispose()` when the
 plugin unloads. The provider checks delegation, caller identity, and
@@ -30,7 +31,7 @@ and the actual value semantics stay with the plugin.
 | Option | Contract |
 | --- | --- |
 | `title` | Nonempty title returned in each snapshot. |
-| `items(draft)` | Return the full current tree. `draft` is this session's configured patch. |
+| `items(draft)` | Return the full current committed tree. `draft` contains this session's configured patch and can update dependent options. Keep returned input values committed; the helper overlays the draft. |
 | `commit(patch)` | Persist the provided replacement values atomically. An own patch key with `undefined` clears that value. |
 | `validate?(patch)` | Return issues for a proposed patch. |
 | `action?(id)` | Run the selected action after the provider checks its permission and confirmation. |

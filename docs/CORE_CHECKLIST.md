@@ -32,7 +32,7 @@ and the core permissions SQLite database in the Windline data directory.
 ## 3. Scope registry and multi-provider addressing
 
 - [x] Build the scope registry keyed by exact scope name and version (`agent@1`).
-- [x] Read scope metadata and cardinality from `@windline/sdk` (`agent@1`, `context@1`, `triggers@1` single; `auth@1`, `inference@1`, `tools@1`, `secret@1` multiple; unlisted scopes default to single).
+- [x] Read scope metadata and cardinality from `@windline/sdk` (`agent@1`, `context@1`, `triggers@1` single; `auth@1`, `inference@1`, `tools@1`, `secret@1`, `settings@1` multiple; unlisted scopes default to single).
 - [x] Reject conflicting providers for single-provider scopes before any import or init, while allowing multiple active providers for multi-provider scopes.
 - [x] Wire consumers to providers for single-provider scopes (`context.scope(ref).call(...)`) and named multi-provider addressing (`context.scopes.providers(ref)` stably sorted by name and `context.scopes.call(ref, providerName, method, ...args)`).
 - [x] Reject calling a multi-provider scope without a provider name or calling an unstarted provider.
