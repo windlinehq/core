@@ -107,6 +107,9 @@ test("asserts tree identity, spec constraints, availability, and retained unavai
     { kind: "display", id: "usage", label: "Usage", type: "progress", value: 3, max: 5 },
   ];
   expect(() => assertSettingsItems(items)).not.toThrow();
+  const unavailable = input({ type: "select", default: "offline", options: [{ value: "offline", label: "Offline", disabled: true, disabledReason: "Disconnected" }] });
+  expect(() => assertSettingsItems([unavailable])).not.toThrow();
+  expect(validateSettingValue(unavailable, "offline")).toBe("DISABLED");
 
   expectInvalidItems([
     { kind: "input", id: "same", label: "One", mode: "live", type: "boolean" },

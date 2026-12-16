@@ -304,7 +304,7 @@ function assertInput(input: Record<string, unknown>, path: string, validateCurre
     if (result !== true) fail(path, "value does not match its specification");
   }
   if ("default" in input) {
-    const result = validateValue(input as unknown as ValueSpec, input.default, "set");
+    const result = validateValue(input as unknown as ValueSpec, input.default, "snapshot");
     if (result !== true) fail(path, "default does not match its specification");
   }
 }
