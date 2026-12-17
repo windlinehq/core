@@ -43,3 +43,16 @@ refresh the CLI, Core and installed plugins. It saves local changes in Git stash
 Restart with `windline runtime restart` or `windline service restart` to
 load the changes. See the [CLI guide](docs/CLI.md) for service management
 and stash recovery.
+
+## Manage access
+
+Run `windline user list` to find your Core user ID. For example, to let
+`asher` list models and verify the result, run the following commands.
+
+```sh
+windline permission grant asher inference.models.read
+windline permission check asher inference.models.read
+```
+
+See [Managing permissions](docs/CLI.md#managing-permissions) for sign-in
+issuer requirements, group access, deny rules and plugin service accounts.

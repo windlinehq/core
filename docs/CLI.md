@@ -27,6 +27,18 @@ uses those paths. The `home`, `config path`, `config show`,
 | `windline user info <id>` | Prints the account, groups, auth attachments and effective permission lists as JSON. |
 | `windline user revoke <id> <provider> [external-id]` | Revokes tokens for one provider or one specific identity and prints the number revoked. |
 | `windline user delete <id>` | Deletes the Core account and its Core records. The built-in `root` account cannot be deleted. |
+| `windline permission grant <user-id> <node> [node...]` | Adds direct allow rules. |
+| `windline permission revoke <user-id> <node> [node...]` | Removes exact direct allow rules. |
+| `windline permission deny <user-id> <node> [node...]` | Blocks access even when another rule allows it. |
+| `windline permission undeny <user-id> <node> [node...]` | Removes exact direct deny rules. |
+| `windline permission list <user-id>` | Prints direct `allow` and `deny` arrays as JSON. |
+| `windline permission check <user-id> <node>` | Checks user and group rules. Prints `allowed` (exit 0) or `denied` (exit 1). |
+| `windline group create <group-id>`, `info <group-id>`, `delete <group-id>` | Creates, inspects or deletes a group. Info includes members and rules as JSON. |
+| `windline group list` | Prints one group ID per line. |
+| `windline group add <group-id> <user-id>`, `remove <group-id> <user-id>` | Changes membership. |
+| `windline group grant <group-id> <node> [node...]` | Edits group rules. Also accepts `revoke`, `deny` and `undeny`. |
+| `windline principal attach <principal> <user-id>` | Binds a principal to an account. |
+| `windline principal resolve <principal>`, `detach <principal>` | Prints the bound user ID or removes the binding. |
 | `windline config path` | Path to `config.toml`, even if the file is missing. |
 | `windline config show` | UTF-8 text of `config.toml`, with comments and line endings as written. |
 | `windline config show <plugin>` | The named TOML table as indented JSON. An absent table is an error. The plugin need not be installed. |
@@ -76,6 +88,81 @@ attribution and remain valid until expiry or individual revocation.
 `windline user delete asher` permanently removes the Core user, tokens,
 memberships, grants, denies and attachments. It leaves plugin-owned data
 on disk. Check plugin records before reusing an ID.
+
+## Managing permissions
+
+Use `windline home` to confirm the instance and `windline user list` to find
+your Core ID or another user's ID. A login name may differ from its Core ID.
+The CLI has no active browser identity. Plugin commands run as `root`, which
+already has every permission and rejects direct rule edits.
+
+For example, give `asher` access to project listings and model discovery,
+verify one permission and remove just the project grant.
+
+```sh
+windline permission grant asher agent.projects.read inference.models.read
+windline permission check asher agent.projects.read
+windline permission list asher
+windline permission revoke asher agent.projects.read
+```
+
+Each edit saves all the supplied nodes together or none of them. Rules
+apply to subsequent checks, including those on existing tokens. Repeat an
+edit safely. Use `windline user info asher` for the combined lists and
+`permission check` for the result after denies and wildcards. An unknown
+user or invalid node gives an error on stderr and exit 1.
+
+**Check the sign-in provider too.** Core requires a token issuer to hold the
+account's grants, including inherited grants. When an attached provider's
+service account lacks access, a grant can succeed and the next login can
+fail. The CLI warns about missing rights on bound issuers after grants and
+membership changes. It never copies grants to a different account.
+For example, if you trust the local sign-in service with model discovery,
+verify its binding and grant that specific node before granting it to users.
+
+```sh
+windline principal resolve plugin:localauth
+windline permission grant localauth-issuer inference.models.read
+```
+
+### Groups and exceptions
+
+Quote wildcards in the shell. `agent.projects.*` matches descendants such as
+`agent.projects.read`. The global `*` grants every permission, including
+administration. Prefer specific nodes. A deny overrides all matching allows.
+
+```sh
+windline group create editors
+windline group grant editors 'agent.projects.*'
+windline group add editors asher
+windline group info editors
+windline permission deny asher agent.projects.write
+windline permission check asher agent.projects.write
+windline permission undeny asher agent.projects.write
+windline group remove editors asher
+```
+
+Revoking a direct allow leaves inherited access intact. Use `group revoke`
+to remove an allow for the whole group. Deleting a group removes its rules
+and memberships, which can restore access previously blocked by a deny.
+
+### Plugin service accounts
+
+A plugin may need its own permissions alongside the calling user's. Check
+`windline principal resolve plugin:windline-agent` first. If it is unbound,
+create and attach a dedicated account. For an existing binding, review
+the returned ID and grant only the required nodes to that account.
+
+```sh
+windline user create windline-agent-service &&
+  windline principal attach plugin:windline-agent windline-agent-service &&
+  windline permission grant windline-agent-service inference.models.read
+```
+
+Attaching the same pair again is safe. Moving a principal requires an
+explicit `windline principal detach plugin:windline-agent` first. Detaching
+can remove restrictions on delegated calls. A principal binding does not
+create login credentials. See the plugin's guide for the nodes it checks.
 
 ## Updating checkouts
 

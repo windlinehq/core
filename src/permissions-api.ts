@@ -63,6 +63,13 @@ function bindHandle<T extends object>(methods: T, check: () => void): T {
   return freeze(handle);
 }
 
+// An issuer must cover each allow unless a deny covers the whole pattern.
+export function accountAccessNodes(store: PermissionsStore, userId: string): string[] {
+  if (userId === ROOT_USER_ID) return ["*"];
+  const { allow, deny } = store.getEffectiveLists(userId);
+  return allow.filter(node => !deny.some(pattern => nodeMatches(pattern, node)));
+}
+
 function createAuthorization(
   { store, tokens }: HandleOptions,
   plugin?: Pick<PluginOptions, "pluginName" | "principal">,
@@ -135,13 +142,9 @@ function createAuthorization(
 
   function requireAccountAccess(actor: ResolvedActor, userId: string, action: string): void {
     // A login or identity attachment gives access to the account's full grants.
-    if (userId === ROOT_USER_ID) return requireActorPermission(actor, "*", action);
-    if (userId === actor.userId && !actor.callerPrincipal && !actor.subset) return;
-    const { allow, deny } = store.getEffectiveLists(userId);
-    for (const node of allow) {
-      if (!deny.some((pattern) => nodeMatches(pattern, node))) {
-        requireActorPermission(actor, node, action);
-      }
+    if (userId !== ROOT_USER_ID && userId === actor.userId && !actor.callerPrincipal && !actor.subset) return;
+    for (const node of accountAccessNodes(store, userId)) {
+      requireActorPermission(actor, node, action);
     }
   }
 

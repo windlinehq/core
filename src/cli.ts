@@ -1,12 +1,13 @@
 import { lstat, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { parseAdminCommand } from "./admin-cli";
 import { configSlice, findConfigSlice, readConfig } from "./config";
 import { editConfig } from "./config-edit";
 import { startCore } from "./core";
 import { errorMessage, terminalLine } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
-import { openPermissionsStore, ROOT_USER_ID } from "./permissions-store";
+import { openPermissionsStore } from "./permissions-store";
 import { installPlugin } from "./plugin-install";
 import { installArgs, installHelp, InstallCancelled, InstallUsageError } from "./plugin-install-args";
 import { formatGitProgress } from "./git-progress";
@@ -28,6 +29,16 @@ const usage = `Usage
   windline user info <id>
   windline user delete <id>
   windline user revoke <id> <provider> [external-id]
+  windline permission grant <user-id> <node> [node...]
+  windline permission <revoke|deny|undeny> <user-id> <node> [node...]
+  windline permission list <user-id>
+  windline permission check <user-id> <node>
+  windline group <create|info|delete> <group-id>
+  windline group list
+  windline group <add|remove> <group-id> <user-id>
+  windline group <grant|revoke|deny|undeny> <group-id> <node> [node...]
+  windline principal attach <principal> <user-id>
+  windline principal <resolve|detach> <principal>
   windline config path
   windline config show [plugin]
   windline config validate
@@ -99,41 +110,6 @@ async function checkHome(home: string) {
   if (!directory.isDirectory()) throw new Error(`Windline home at ${JSON.stringify(home)} must be a directory.`);
 }
 
-// Local administration must also work when a provider is missing or cannot start.
-function userCommand(home: string, args: string[], out: (line: string) => void): void {
-  const [, action, id, provider, externalId] = args;
-  const store = openPermissionsStore(home);
-  try {
-    if (action === "list") {
-      for (const user of store.listUsers()) out(user.id);
-      return;
-    }
-    if (action === "create") {
-      store.createUser(id);
-      out(`Created user ${JSON.stringify(id)}.`);
-      return;
-    }
-    const user = store.getUser(id);
-    if (!user) throw new Error(`User ${JSON.stringify(id)} does not exist.`);
-    if (action === "delete") {
-      if (!store.deleteUser(id)) throw new Error(`User ${JSON.stringify(id)} does not exist.`);
-      out(`Deleted user ${JSON.stringify(id)}.`);
-    } else if (action === "revoke") {
-      const count = store.revokeProviderTokens(id, provider, externalId, Date.now());
-      out(`Revoked ${count} ${count === 1 ? "token" : "tokens"}.`);
-    } else {
-      out(JSON.stringify({
-        ...user,
-        groups: store.getUserGroups(id),
-        authAttachments: store.listAuthAttachments(id),
-        effectivePermissions: id === ROOT_USER_ID ? { allow: ["*"], deny: [] } : store.getEffectiveLists(id),
-      }, null, 2));
-    }
-  } finally {
-    store.close();
-  }
-}
-
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
@@ -161,12 +137,8 @@ export async function runCli(
   const runtimeHome = command === "runtime" && second === "start" && third === "--home" && count === 4 && key !== "";
   const runtime = command === "runtime" && (count === 1 || (lifecycle && count === 2) || runtimeHome);
   const service = command === "service" && count === 2 && (lifecycle || second === "install" || second === "uninstall");
-  const user = command === "user" && (
-    (second === "list" && count === 2) ||
-    (["create", "info", "delete"].includes(second) && count === 3) ||
-    (second === "revoke" && (count === 4 || count === 5))
-  );
-  const valid = user || update || runtime || service || validate || edit || install || pluginRun || pluginCommand ||
+  const admin = parseAdminCommand(args);
+  const valid = admin || update || runtime || service || validate || edit || install || pluginRun || pluginCommand ||
     (command === "home" && count === 1) ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
@@ -187,9 +159,14 @@ export async function runCli(
     const home = resolveHome({ home: runtimeHome ? key : request?.home ?? options?.home });
     if (!service || second === "install") await checkHome(home);
 
-    if (user) {
-      userCommand(home, args, (line) => io.out(line));
-      return 0;
+    // Local administration must also work when a provider is missing or cannot start.
+    if (admin) {
+      const store = openPermissionsStore(home);
+      try {
+        return admin(store, line => io.out(line), line => io.err(line)) ?? 0;
+      } finally {
+        store.close();
+      }
     }
     if (runtime) {
       await runtimeCommand(home, lifecycle ? second : "start", io);
@@ -301,7 +278,7 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = errorMessage(error);
-    const sanitize = user || install || edit || pluginRun || pluginCommand || update || runtime || service;
+    const sanitize = admin || install || edit || pluginRun || pluginCommand || update || runtime || service;
     const displayMessage = sanitize ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
     if (error instanceof InstallUsageError) {

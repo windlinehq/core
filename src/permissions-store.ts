@@ -32,6 +32,7 @@ export interface TokenRow {
 export interface PermissionsStore {
   readonly dbPath: string;
   close(): void;
+  transaction(edit: () => void): void;
 
   getUser(id: string): CoreUser | null;
   listUsers(): CoreUser[];
@@ -361,6 +362,10 @@ export function openPermissionsStore(home: string): PermissionsStore {
 
     close() {
       db.close();
+    },
+
+    transaction(edit) {
+      db.transaction(edit).immediate();
     },
 
     getUser(id: string): CoreUser | null {
