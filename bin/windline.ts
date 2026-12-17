@@ -9,7 +9,7 @@ process.exitCode = await runCli(args, {
     else console.log(line);
   },
   err: console.error,
-});
+}, { interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) });
 
 // A plugin can leave active handles behind even after its unload hook returns.
 if (args[0] === "runtime") process.exit(process.exitCode);

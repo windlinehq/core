@@ -346,3 +346,131 @@ test("skips staging folders in plugin list and at core startup", async () => {
     }
   });
 });
+
+test("installer help and invalid choices work without a home or terminal", async () => {
+  await withTempHome(async (root) => {
+    const home = join(root, "missing");
+    const help = await cli(home, "plugin", "install", "--help");
+    expect(help.code).toBe(0);
+    expect(help.out[0]).toContain("--local <dir> (--copy | --symlink)");
+    for (const args of [
+      [], ["--git"], ["--local", "."], ["--copy"], ["--symlink", "--copy", "."],
+      ["--local", ".", "--git", "git@host:path"], ["--git", "git@host:path", "--copy"],
+      ["--local", "  ", "--symlink"], ["--unknown"], ["first", "second"],
+    ]) {
+      const result = await cli(home, "plugin", "install", ...args);
+      expect(result.code).toBe(2);
+      expect(result.err.at(-1)).toBe(help.out[0]);
+    }
+    expect(await readdir(root)).toEqual([]);
+  });
+});
+
+test("explicit Git sources accept other hosts and reject helpers, credentials and malformed paths", () => {
+  for (const url of ["https://git.example.org/team/plugins/example.git", "git@code.local:repo",
+    "ssh://git@code.local:2222/team/repo.git"]) {
+    expect(parsePluginSource(url, true)).toBe(url);
+  }
+  for (const url of ["ext::command", "--upload-pack=command", "http://host/repo", "git://host/repo",
+    "https://user:password@host/repo", "ssh://git:password@host/path", "https://host/../repo",
+    "https://host/repo?token=secret", "git@host:repo\n"]) {
+    expect(() => parsePluginSource(url, true)).toThrow();
+  }
+});
+
+test("copy includes local changes, excludes metadata and dependencies and skips lifecycle scripts", async () => {
+  await withInstallHome(async (home, repo) => {
+    await mkdir(join(repo, "nested", "node_modules"), { recursive: true });
+    await writeFile(join(repo, "nested", "node_modules", "stale"), "");
+    await writeFile(join(repo, "nested", ".git"), "gitdir: /elsewhere");
+    await writeFile(join(repo, "package.json"), JSON.stringify({
+      name: "fixture",
+      dependencies: { "@windline/sdk": "link:../core/packages/sdk" },
+      scripts: { postinstall: "touch script-ran" },
+    }));
+    const result = await cli("unused", "plugin", "install", "--home", home, "--local", repo, "--copy");
+    expect(result).toEqual({ code: 0, out: ['Installed plugin "installed".'], err: [] });
+    const dest = join(home, "plugins", "installed");
+    expect((await lstat(dest)).isDirectory()).toBe(true);
+    expect(await readdir(join(dest, "nested"))).toEqual([]);
+    for (const name of [".git", "script-ran", "imported"]) expect(await readdir(dest)).not.toContain(name);
+    expect(await fs.realpath(join(dest, "node_modules", "@windline", "sdk")))
+      .toBe(await fs.realpath(join(import.meta.dir, "..", "packages", "sdk")));
+    await writeFile(join(repo, "main.ts"), "// changed after install");
+    expect(await readFile(join(dest, "main.ts"), "utf8")).toContain("export default");
+    expect(await readdir(repo)).not.toContain("node_modules");
+    expect(await cli(home, "plugin", "install", "--symlink", repo)).toMatchObject({ code: 1 });
+    expect((await lstat(dest)).isDirectory()).toBe(true);
+  });
+});
+
+test("symlink uses live code, resolves commands and schemas and keeps plugin data in the home", async () => {
+  await withInstallHome(async (home, repo) => {
+    await writeFile(join(repo, "package.json"), "invalid, never installed");
+    await writeFile(join(repo, "windline.json"), JSON.stringify({
+      name: "installed", shortname: "shortcut", entry: "main.ts", config: { type: "object" },
+    }));
+    expect((await cli(home, "plugin", "install", "--local", repo, "--symlink")).code).toBe(0);
+    const dest = join(home, "plugins", "installed");
+    expect((await lstat(dest)).isSymbolicLink()).toBe(true);
+    expect(await fs.realpath(dest)).toBe(await fs.realpath(repo));
+    expect(await readdir(repo)).not.toContain("imported");
+    expect((await cli(home, "plugin", "list")).out).toEqual(['"installed" ok']);
+    expect((await cli(home, "schema", "installed")).code).toBe(0);
+    expect((await cli(home, "config", "validate")).code).toBe(0);
+    await writeFile(join(repo, "main.ts"), `
+      import { writeFile } from "node:fs/promises";
+      export default {
+        async init(ctx) { await writeFile(ctx.dataDir + "/marker", "ok"); },
+        run() { return 7; }
+      };`);
+    expect((await cli(home, "plugin", "shortcut")).code).toBe(7);
+    expect(await readFile(join(home, "data", "installed", "marker"), "utf8")).toBe("ok");
+    expect(await readdir(repo)).not.toContain("marker");
+    await rm(repo, { recursive: true });
+    expect((await cli(home, "plugin", "list")).out).toEqual([]);
+  });
+});
+
+test.each(["--copy", "--symlink"])("%s rejects entries outside their folder and folders inside data", async flag => {
+  await withInstallHome(async (home, repo) => {
+    await rm(join(repo, "main.ts"));
+    const outside = join(home, "outside.ts");
+    await writeFile(outside, "");
+    await symlink(outside, join(repo, "main.ts"));
+    expect((await cli(home, "plugin", "install", flag, repo)).err[0]).toContain("stay inside");
+    const data = join(home, "data", "installed");
+    await mkdir(data);
+    expect((await cli(home, "plugin", "install", flag, data)).err[0]).toContain("outside Windline data");
+    expect(await readdir(join(home, "plugins"))).toEqual([]);
+  });
+});
+
+test.each(["--git", "--copy"])("%s rolls back failed dependency installs", async flag => {
+  await withInstallHome(async (home, repo) => {
+    await writeFile(join(repo, "package.json"), JSON.stringify({
+      name: "fixture", dependencies: { missing: "link:./absent" },
+    }));
+    commitFixture(repo);
+    const result = await cli(home, "plugin", "install", flag, repo);
+    expect(result.code).toBe(1);
+    expect(result.err[0]).toContain("Cannot install plugin dependencies");
+    expect(await readdir(join(home, "plugins"))).toEqual([]);
+    expect(await readdir(join(home, "data"))).toEqual([]);
+    expect(await readdir(repo)).not.toContain("node_modules");
+  });
+});
+
+test("failed symlink publication removes only the link", async () => {
+  await withInstallHome(async (home, repo) => {
+    const failure = spyOn(homeDirs, "ensurePluginDataDir").mockRejectedValueOnce(new Error("read only"));
+    try {
+      const result = await cli(home, "plugin", "install", "--symlink", repo);
+      expect(result.err[0]).toContain("read only");
+      expect(await readdir(join(home, "plugins"))).toEqual([]);
+      expect(await readdir(repo)).toContain("main.ts");
+    } finally {
+      failure.mockRestore();
+    }
+  });
+});

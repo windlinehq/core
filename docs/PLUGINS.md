@@ -7,7 +7,11 @@ implemented by core.
 ## Manifest
 
 Core scans directories under the Windline home `plugins/` folder for a regular
-`windline.json` file. It skips directory links and rejects manifest links.
+`windline.json` file. A plugin directory can be a symlink to a working
+folder. The link name must match the manifest name. Core skips dangling
+links and links into the home's `data/` directory. It rejects manifest
+links and requires the resolved entry to stay within the plugin directory.
+See [Installing plugins](./CLI.md#installing-plugins).
 Each manifest is a JSON object with these fields.
 
 - `name` must match the plugin folder name and pass the data directory name rule.

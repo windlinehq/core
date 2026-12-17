@@ -34,7 +34,7 @@ uses those paths. The `home`, `config path`, `config show`,
 | `windline config set <plugin> <key> <value>` | Sets one key in the plugin's config table. Creates the file or table if needed. |
 | `windline config unset <plugin> <key>` | Removes one key's line and leaves its table. An absent key is an error. |
 | `windline plugin list` | One line per plugin folder in name order, with its quoted name and manifest status or rejection reason. |
-| `windline plugin install <source>` | The installed plugin's manifest name. |
+| `windline plugin install` | Choose a Git remote or a local folder. Prints the installed plugin’s manifest name. See [Installing plugins](#installing-plugins) for flags. |
 | `windline plugin run <plugin> [args...]` | Starts core, passes `root`'s long-lived CLI token directly to the plugin's `run` function, and stops core when it finishes. |
 | `windline plugin <name-or-shortname> [args...]` | Runs the installed plugin's `run` function with the remaining arguments. |
 | `windline schema` | A JSON object keyed by plugin name, with schemas from valid manifests that declare one. |
@@ -156,18 +156,53 @@ another setting. Existing config files over 1 MiB are rejected. Edits replace
 the file atomically and keep its mode. Core reads config once at startup, so
 changes take effect on the next core start.
 
-`plugin install` accepts `https://github.com/<owner>/<repo>` with or without
-`.git`, and `git@github.com:<owner>/<repo>.git`. Tests can use absolute local
-Git paths and `file://` URLs. Plugins are not on npm.
+## Installing plugins
 
-Install requires an existing `plugins/` directory in the resolved home. Git
-clones without prompts, hooks, redirects, or submodule checkout. It skips
-system, global, and inherited command-line Git settings, including credential
-helpers and checkout filters. The CLI checks `windline.json` before placing the
-checkout, including its `.git` directory, at `plugins/<name>/`. The name comes
-from the manifest. If that path exists, the install fails. Folder names starting
-with `.install-` are reserved for staging and skipped by `plugin list` and core.
-On success the CLI makes sure `data/<name>/` exists.
+Run `windline plugin install` in a terminal to choose a source. For a local
+folder, choose **Symlink** to work on the plugin or **Copy** to install a
+snapshot. To skip the prompts, supply the source and mode explicitly.
+
+```sh
+windline plugin install --git https://github.com/windlinehq/agent.git
+windline plugin install --git git@github.com:windlinehq/agent.git
+windline plugin install --local ./agent --copy
+windline plugin install --local ./agent --symlink
+```
+
+These are alternatives. Each installs under the name declared in
+`windline.json`. Use `--home <dir>` to target another Windline home.
+With redirected input or output, supply all selections. Cancelling a
+prompt exits with status 130. Use `windline plugin install --help` for usage.
+
+- **Git** clones the committed files and keeps the checkout for
+  `windline update`. Use HTTPS, SSH, a local Git path starting with
+  `./` or `../`, an absolute Git path, or a local `file://` URL. Git runs
+  without prompts, hooks, redirects, or submodule checkout. It skips
+  system, global, and inherited command-line Git settings, including
+  credential helpers and checkout filters. The original
+  `windline plugin install <source>` form still accepts GitHub HTTPS URLs,
+  `git@github.com:<owner>/<repo>.git`, absolute Git paths and local file URLs.
+- **Copy** includes uncommitted, untracked and ignored files, except
+  `.git` and `node_modules` at any depth. Check the folder for private files
+  before copying. Later edits to the checkout leave the copy unchanged.
+- **Symlink** points directly to the source folder using an absolute link
+  (a junction on Windows). Prepare dependencies in that folder yourself.
+  Keep it in place and restart Windline after editing the plugin.
+  `windline update` skips linked folders and copies without Git metadata.
+
+Install only trusted code. For copies and Git clones with a `package.json`,
+Windline runs `bun install --production --ignore-scripts --no-save` in staging.
+Development plugins using `link:../core/packages/sdk` link to the SDK in the
+Core checkout running the command. Keep that checkout available.
+
+The selected home must already contain a real `plugins/` directory.
+Windline verifies the manifest and entry path without importing the plugin.
+It refuses to overwrite any existing `plugins/<name>` path and makes sure
+`data/<name>/` exists inside the home. Names starting with `.install-` are
+reserved for staging and skipped during discovery. Check `windline plugin list`
+and `windline config validate` before starting or restarting Windline.
+
+## Running plugins
 
 `plugin <name-or-shortname>` and `plugin run <canonical-name>` start core on
 the resolved home, ensure `root`'s long-lived CLI token exists in

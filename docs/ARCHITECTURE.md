@@ -356,11 +356,11 @@ One Windline install and home per agent instance. Installs are cheap.
 
 - A fresh agent is a fresh home.
 - Plugin ports need adjusting per instance.
-- Because a home is self-contained, backing up is copying the folder and deleting an agent leaves nothing behind elsewhere on the system.
+- Back up the home directory and any external plugin folders linked into it. Deleting the home leaves linked checkouts intact.
 
 ### CLI and install flow
 
-Use `windline plugin install <source>` to install a plugin. See the
+Use `windline plugin install` to clone, copy, or link a plugin. See the
 [CLI reference](./CLI.md) for accepted sources and configuration commands.
 
 ## 12. Scheduling

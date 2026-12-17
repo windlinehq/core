@@ -1,5 +1,5 @@
 import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
-import { extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { PluginManifest, ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
 
@@ -13,7 +13,7 @@ export const CORE_LIFECYCLE_HOOKS: ReadonlySet<string> = new Set([
   "core:PluginUnloaded",
 ]);
 
-function isInside(directory: string, path: string): boolean {
+export function isInside(directory: string, path: string): boolean {
   const fromDirectory = relative(directory, path);
   return fromDirectory !== "" && fromDirectory !== ".." &&
     !fromDirectory.startsWith(`..${sep}`) && !isAbsolute(fromDirectory);
@@ -23,21 +23,36 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function listPluginFolders(home: string): Promise<string[]> {
-  const entries = await readdir(join(home, "plugins"), { withFileTypes: true });
-  return entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith(pluginStagingPrefix))
-    .map((entry) => entry.name).sort();
+export async function isPluginTarget(home: string, directory: string): Promise<boolean> {
+  const data = join(await realpath(home), "data");
+  return directory !== data && !isInside(data, directory) && (await stat(directory)).isDirectory();
+}
+
+export async function listPluginFolders(home: string, { includeLinks = true } = {}): Promise<string[]> {
+  const plugins = join(home, "plugins");
+  const entries = await readdir(plugins, { withFileTypes: true });
+  const folders: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(pluginStagingPrefix)) continue;
+    if (entry.isDirectory()) folders.push(entry.name);
+    else if (includeLinks && entry.isSymbolicLink()) {
+      const target = await realpath(join(plugins, entry.name)).catch(() => undefined);
+      if (target && await isPluginTarget(home, target)) folders.push(entry.name);
+    }
+  }
+  return folders.sort();
 }
 
 export function readPluginManifest(home: string, folder: string) {
-  return readManifest(home, folder, true);
+  return readManifest(home, resolve(home, "plugins", folder), folder);
 }
 
-export function readStagedPluginManifest(home: string, folder: string) {
-  return readManifest(home, folder, false);
+export function readInstallManifest(home: string, directory: string) {
+  return readManifest(home, directory);
 }
 
-async function readManifest(home: string, folder: string, matchFolderName: boolean) {
+async function readManifest(home: string, directory: string, installedName?: string) {
+  const folder = installedName ?? basename(directory);
   function invalid(field: string, reason: string): never {
     throw new Error(`Plugin folder ${JSON.stringify(folder)}, field ${JSON.stringify(field)}. ${reason}`);
   }
@@ -49,9 +64,7 @@ async function readManifest(home: string, folder: string, matchFolderName: boole
       invalid("name", (error as Error).message);
     }
   }
-  checkName(folder);
-
-  const directory = resolve(home, "plugins", folder);
+  if (installedName !== undefined) checkName(folder);
   const path = join(directory, "windline.json");
   const file = await lstat(path).catch((error: NodeJS.ErrnoException) => invalid(
     "windline.json",
@@ -76,8 +89,8 @@ async function readManifest(home: string, folder: string, matchFolderName: boole
   const { name, shortname, entry, config } = fields;
   const entryExtensions = [".ts", ".js"];
   if (typeof name !== "string") invalid("name", "Expected a string.");
-  if (matchFolderName && name !== folder) invalid("name", "Must match the plugin folder name.");
-  if (!matchFolderName) checkName(name);
+  if (installedName !== undefined && name !== installedName) invalid("name", "Must match the plugin folder name.");
+  if (installedName === undefined) checkName(name);
   if (shortname !== undefined) {
     if (typeof shortname !== "string") invalid("shortname", "Expected a string.");
     if (!pluginShortnamePattern.test(shortname)) {

@@ -88,7 +88,7 @@ test("update does not pull a parent repository, follow directory links or touch 
     const other = join(home, "plugins", "other");
     mkdirSync(other);
     git(other, "init", "--template=");
-    if (process.platform !== "win32") symlinkSync(other, join(home, "plugins", "linked"));
+    if (process.platform !== "win32") symlinkSync(join(home, "plugins", "local"), join(home, "plugins", "linked"));
     const { code, output } = await update(home);
     expect(code).toBe(1);
     expect(output).toContain("core • Failed");

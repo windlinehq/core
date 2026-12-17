@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginManifest } from "@windline/sdk";
-import { readPluginManifest, readStagedPluginManifest } from "../src/manifest";
+import { readPluginManifest, readInstallManifest } from "../src/manifest";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("reads a manifest with a nested entry and every optional field", async () => {
@@ -122,7 +122,7 @@ test("validates shortnames in staged manifests without changing canonical plugin
     }));
     await writeFile(join(directory, "main.ts"), "export default { init() {} };");
 
-    const { manifest } = await readStagedPluginManifest(home, stagingFolder);
+    const { manifest } = await readInstallManifest(home, directory);
     expect(manifest.name).toBe("example-plugin");
     expect(manifest.shortname).toBe("example");
   });
@@ -138,7 +138,7 @@ test("validates shortnames in staged manifests without changing canonical plugin
     }));
     await writeFile(join(directory, "main.ts"), "export default { init() {} };");
 
-    await expect(readStagedPluginManifest(home, stagingFolder)).rejects.toThrow(
+    await expect(readInstallManifest(home, directory)).rejects.toThrow(
       `Plugin folder "${stagingFolder}", field "shortname". Expected a lowercase CLI identifier`,
     );
   });

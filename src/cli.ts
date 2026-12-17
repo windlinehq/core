@@ -7,7 +7,8 @@ import { errorMessage, terminalLine } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { openPermissionsStore, ROOT_USER_ID } from "./permissions-store";
-import { installPlugin, parsePluginSource } from "./plugin-install";
+import { installPlugin } from "./plugin-install";
+import { installArgs, installHelp, InstallCancelled, InstallUsageError } from "./plugin-install-args";
 import { formatGitProgress } from "./git-progress";
 import { runtimeCommand } from "./runtime";
 import { serviceCommand } from "./service";
@@ -33,6 +34,9 @@ const usage = `Usage
   windline config set <plugin> <key> <value>
   windline config unset <plugin> <key>
   windline plugin list
+  windline plugin install
+  windline plugin install --git <remote>
+  windline plugin install --local <dir> (--copy | --symlink)
   windline plugin install <source>
   windline plugin run <plugin> [args...]
   windline plugin <plugin> [args...]
@@ -133,7 +137,7 @@ function userCommand(home: string, args: string[], out: (line: string) => void):
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
-  options?: { home?: string; stallMs?: number; spinnerDelayMs?: number; ui?: Ui },
+  options?: { home?: string; interactive?: boolean; stallMs?: number; spinnerDelayMs?: number; ui?: Ui },
 ): Promise<number> {
   const ui = options?.ui ?? createUi();
   const [command, second, third, key, value] = args;
@@ -147,7 +151,7 @@ export async function runCli(
   const edit = command === "config" && (
     (second === "set" && count === 5) || (second === "unset" && count === 4)
   );
-  const install = command === "plugin" && second === "install" && third !== undefined && count === 3;
+  const install = command === "plugin" && second === "install";
   const pluginRun = command === "plugin" && second === "run" && third !== undefined && count >= 3;
   const pluginList = command === "plugin" && second === "list" && count === 2;
   const pluginVerb = command === "plugin" && (second === "list" || second === "install" || second === "run");
@@ -175,8 +179,12 @@ export async function runCli(
   }
 
   try {
-    const repo = install ? parsePluginSource(third) : undefined;
-    const home = resolveHome(runtimeHome ? { home: key } : options);
+    const request = install ? await installArgs(args.slice(2), options?.interactive ?? false) : undefined;
+    if (install && !request) {
+      io.out(installHelp);
+      return 0;
+    }
+    const home = resolveHome({ home: runtimeHome ? key : request?.home ?? options?.home });
     if (!service || second === "install") await checkHome(home);
 
     if (user) {
@@ -253,10 +261,11 @@ export async function runCli(
         await core.stop();
       }
     }
-    if (repo !== undefined) {
-      const repoName = basename(repo).replace(/\.git$/, "");
-      const name = await withProgress(ui, `Installing ${repoName}`, (update) => installPlugin(home, repo, {
+    if (request) {
+      const repoName = basename(request.source.value).replace(/\.git$/, "");
+      const name = await withProgress(ui, `Installing ${repoName}`, (update) => installPlugin(home, request.source, {
         ...(options?.stallMs === undefined ? {} : { stallMs: options.stallMs }),
+        onStatus: update,
         onProgress: (event) => update(formatGitProgress(event)),
       }), options?.spinnerDelayMs);
       const line = terminalLine(`Installed plugin ${JSON.stringify(name)}.`);
@@ -295,6 +304,10 @@ export async function runCli(
     const sanitize = user || install || edit || pluginRun || pluginCommand || update || runtime || service;
     const displayMessage = sanitize ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
-    return 1;
+    if (error instanceof InstallUsageError) {
+      io.err(installHelp);
+      return 2;
+    }
+    return error instanceof InstallCancelled ? 130 : 1;
   }
 }

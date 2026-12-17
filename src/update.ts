@@ -145,7 +145,7 @@ export async function updateRepositories(home: string, ui: Ui, out: (line: strin
     if (!existsSync(join(core, ".git"))) cores.delete(core);
     cores.add(cli);
   }
-  const plugins = (await listPluginFolders(home)).map(name => join(home, "plugins", name));
+  const plugins = (await listPluginFolders(home, { includeLinks: false })).map(name => join(home, "plugins", name));
   const rows: UpdateRow[] = [];
   const groups = new Map<string, UpdateRow[]>();
   for (const dir of [...cores, ...plugins]) {
