@@ -41,6 +41,15 @@ that want its delegation checks, session handling, and event notifications.
 See the [core settings scope guide](../../docs/SETTINGS.md) for its options,
 method contract, event declarations, and permission helpers.
 
+`agent@1` adds optional `getMessageFile(sessionId, messageId, blobId, opts)`
+for authorized reads of files attached to a specific message. It returns
+base64 data and the stored MIME type and name, or `null` when that message does
+not contain the requested file. The optional method keeps older providers
+compatible. `UpdateSessionPatch.projectId` supports authorized moves between
+projects. Session records can also report a verified `parentRunId`, while
+`SessionState.lastRun` and `interactions` help clients restore the latest turn
+status and currently pending interaction prompts.
+
 ## Usage
 
 ### Implementing a scope provider

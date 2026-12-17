@@ -47,6 +47,7 @@ export interface Session {
   title?: string;
   status: SessionStatus;
   parentSessionId?: SessionId;
+  parentRunId?: RunId;
   forkedFrom?: SessionForkRef;
   model?: ModelRef;
   ownerUserId: string;
@@ -300,6 +301,7 @@ export interface ListSessionsResult {
 }
 
 export interface UpdateSessionPatch {
+  projectId?: ProjectId;
   title?: string;
   status?: SessionStatus;
   metadata?: Record<string, unknown>;
@@ -339,6 +341,10 @@ export interface SessionState {
   compacting: boolean;
   queuedInputs: QueuedSessionInput[];
   lastUsage?: TokenUsage;
+  /** Most recently created turn run; large tool results are omitted. */
+  lastRun?: RunRecord;
+  /** Interactions currently awaiting a response in this Agent process. */
+  interactions?: AgentInteractionEvent[];
 }
 
 export type SendMessagePart =
@@ -511,6 +517,12 @@ export interface AgentScope {
     sessionId: SessionId,
     opts: GetSessionMessagesOptions,
   ): Promise<Message[]>;
+  getMessageFile?(
+    sessionId: SessionId,
+    messageId: MessageId,
+    blobId: string,
+    opts: AgentAuthOptions,
+  ): Promise<{ data: string; mimeType: string; name?: string } | null>;
   getSessionState(sessionId: SessionId, opts: AgentAuthOptions): Promise<SessionState>;
 
   sendMessage(input: SendMessageInput, opts?: SendMessageOptions): Promise<SendMessageResult>;
@@ -563,6 +575,7 @@ export interface AgentSessionCreateEvent {
   projectId: ProjectId;
   title?: string;
   parentSessionId?: SessionId;
+  parentRunId?: RunId;
   model?: ModelRef;
   metadata?: Record<string, unknown>;
   ownerUserId: string;

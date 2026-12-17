@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type {
   AgentScopeProvider,
+  AgentScope,
   Availability,
   AuthScopeProvider,
   CallInfo,
@@ -32,6 +33,7 @@ import type {
   ValueSpec,
   SecretSelector,
   ToolResult,
+  UpdateSessionPatch,
   ToolsScopeProvider,
   TriggersScopeProvider,
 } from "../src/index.js";
@@ -44,6 +46,7 @@ const _checkInferenceProvider: AssertAssignable<InferenceScopeProvider, ScopeImp
 const _checkToolsProvider: AssertAssignable<ToolsScopeProvider, ScopeImplementation> = true;
 const _checkSecretProvider: AssertAssignable<SecretScopeProvider, ScopeImplementation> = true;
 const _checkAgentProvider: AssertAssignable<AgentScopeProvider, ScopeImplementation> = true;
+const _optionalMessageFile: AssertAssignable<undefined, AgentScope["getMessageFile"]> = true;
 const _checkContextProvider: AssertAssignable<ContextScopeProvider, ScopeImplementation> = true;
 const _checkTriggersProvider: AssertAssignable<TriggersScopeProvider, ScopeImplementation> = true;
 const _checkSettingsProvider: AssertAssignable<SettingsScopeProvider, ScopeImplementation> = true;
@@ -103,6 +106,8 @@ const _invalidDelivery: DeliveryMode = "steer";
 const _validEffort: ReasoningEffort = "max";
 // @ts-expect-error provider aliases are not valid ReasoningEffort values
 const _invalidEffort: ReasoningEffort = "med";
+
+const _projectMove: UpdateSessionPatch = { projectId: "project_2" };
 
 // Compile-time check: SecretSelector enforces id vs name mutual exclusivity.
 const _byId: SecretSelector = { id: "sec_1" };
