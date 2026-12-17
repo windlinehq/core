@@ -31,6 +31,10 @@ The exported `scopes` catalog is deeply frozen and lists all eight `@1` scopes w
 | `secret@1` | `multiple` | Plugin and user secret storage, retrieval, metadata lookup, and rotation |
 | `settings@1` | `multiple` | Provider-owned settings trees, drafts, saves, live changes, and actions |
 
+`auth@1` providers can describe sign-in forms and request additional steps.
+Use `getAuthForm`, `assertAuthForm` and `isAuthFormPayload` to render and check
+the current step. See the [sign-in guide](../../docs/AUTH.md) for examples.
+
 `settings@1` defines the wire contract for provider-owned settings trees and
 editing sessions. The SDK also exports `createSettingsProvider` for providers
 that want its delegation checks, session handling, and event notifications.

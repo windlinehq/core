@@ -301,6 +301,9 @@ closes the SQLite database.
 
 ## Provider logins and sign-out
 
+See [provider-defined sign-in forms](AUTH.md) for discovery, rendering and
+additional login challenges.
+
 After verifying credentials, an `auth@1` provider resolves the attached user
 and supplies the verified external ID when minting a login.
 

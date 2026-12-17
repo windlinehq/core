@@ -149,6 +149,8 @@ export type {
   AuthEventMap,
   AuthFailEvent,
   AuthFlowKind,
+  AuthForm,
+  AuthFormField,
   AuthProviderInfo,
   AuthScope,
   AuthScopeProvider,
@@ -157,9 +159,12 @@ export type {
   BeginLoginInput,
   BeginLoginResult,
   CompleteLoginInput,
+  CompleteLoginResult,
   DetachUserInput,
+  LoginContinuation,
   LoginResult,
 } from "./scopes/auth.js";
+export { assertAuthForm, getAuthForm, isAuthFormPayload } from "./auth-form.js";
 
 export {
   SECRET_EDITABLE_FIELDS,

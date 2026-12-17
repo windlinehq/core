@@ -5,6 +5,27 @@ export const AUTH_SCOPE_REF = "auth@1" as const;
 
 export type AuthFlowKind = "credentials" | "redirect" | "device_code" | (string & {});
 
+/** Field IDs are the keys in completeLogin's payload. All values, including codes, are strings. */
+export type AuthFormField = {
+  id: string;
+  label: string;
+  description?: string;
+  required?: boolean;
+} & (
+  | { type: "text" | "email"; autocomplete?: "username" | "email" | "off" }
+  | { type: "secret"; autocomplete?: "current-password" | "one-time-code" | "off" }
+  | { type: "select"; options: readonly { value: string; label: string }[] }
+);
+
+/** Plain text and field definitions only. Submitted values never belong in a form. */
+export interface AuthForm {
+  title?: string;
+  description?: string;
+  fields: readonly AuthFormField[];
+  submitLabel?: string;
+}
+
+/** @deprecated Use AuthFormField for new providers. */
 export interface AuthCredentialField {
   name: string;
   label: string;
@@ -15,6 +36,8 @@ export interface AuthProviderInfo {
   id: string;
   label: string;
   flow: AuthFlowKind;
+  form?: AuthForm;
+  /** @deprecated Fallback for older credentials providers. */
   fields?: AuthCredentialField[];
 }
 
@@ -25,8 +48,11 @@ export interface BeginLoginInput {
 }
 
 export interface BeginLoginResult {
+  status?: never;
   challengeId: string;
   flow: AuthFlowKind;
+  /** Overrides the advertised form for this challenge only. */
+  form?: AuthForm;
   authorizeUrl?: string;
   userCode?: string;
   verificationUri?: string;
@@ -40,6 +66,8 @@ export interface CompleteLoginInput {
 
 /** Returned only directly to the caller of completeLogin; never placed in event payloads or end-hook results. */
 export interface LoginResult {
+  /** Older providers omit the status on success. */
+  status?: "authenticated";
   token: string;
   tokenId: string;
   userId: UserId;
@@ -50,6 +78,18 @@ export interface LoginResult {
   provisioned?: boolean;
   metadata?: Record<string, unknown>;
 }
+
+/** A fresh, single-use challenge. No session exists until the provider returns LoginResult. */
+export interface LoginContinuation {
+  status: "continue";
+  challengeId: string;
+  expiresAt: number;
+  flow: "credentials";
+  form: AuthForm;
+  token?: never;
+}
+
+export type CompleteLoginResult = LoginResult | LoginContinuation;
 
 export interface AttachUserInput {
   userId: UserId;
@@ -67,7 +107,7 @@ export interface DetachUserInput {
 export interface AuthScope {
   describe(): Promise<AuthProviderInfo>;
   beginLogin(input?: BeginLoginInput): Promise<BeginLoginResult>;
-  completeLogin(input: CompleteLoginInput): Promise<LoginResult>;
+  completeLogin(input: CompleteLoginInput): Promise<CompleteLoginResult>;
   attachUser(input: AttachUserInput): Promise<void>;
   detachUser(input: DetachUserInput): Promise<void>;
 }
