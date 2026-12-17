@@ -418,6 +418,8 @@ export interface InterruptSessionResult {
 }
 
 export interface ListModelsFilter {
+  /** Include current configuration and permission blockers for the delegated caller. */
+  checkAccess?: boolean;
   provider?: string;
   delegation?: DelegationProof;
 }
@@ -543,7 +545,8 @@ export interface AgentScope {
     opts: AgentAuthOptions,
   ): Promise<boolean>;
 
-  listModels(filter?: ListModelsFilter): Promise<ModelInfo[]>;
+  /** With checkAccess, agentDefault identifies the current fallback and its effort and speed. */
+  listModels(filter?: ListModelsFilter): Promise<Array<ModelInfo & { agentDefault?: ModelRef }>>;
   setSessionModel(
     sessionId: SessionId,
     model: ModelRef | null,

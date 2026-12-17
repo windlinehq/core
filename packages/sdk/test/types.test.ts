@@ -131,6 +131,7 @@ test("type-level contract assertions compile cleanly", () => {
     maxOutputTokens: 16_384,
     supportsTools: true,
     efforts: ["low", "medium", "high", "xhigh", "max"],
+    metadata: { visibility: "list", hidden: false },
   };
   const result: ToolResult = {
     content: [{ type: "text", text: "ok" }],

@@ -22,6 +22,8 @@ export interface NativeToolInfo {
 }
 
 export interface ProviderCapabilities {
+  /** Advisory, user-facing explanation for unavailable turns. Always authorize again at dispatch. */
+  runBlockedReason?: string;
   provider: string;
   label: string;
   supportsStreaming: boolean;

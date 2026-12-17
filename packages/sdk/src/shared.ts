@@ -38,6 +38,8 @@ export interface ModelRef {
 
 /** Model descriptor returned by inference@1:listModels and agent@1:listModels. */
 export interface ModelInfo {
+  /** Advisory, user-facing explanation for unavailable turns. Always authorize again at dispatch. */
+  runBlockedReason?: string;
   provider: string;
   id: string;
   label: string;
@@ -49,7 +51,12 @@ export interface ModelInfo {
   supportsImages?: boolean;
   supportsFast?: boolean;
   efforts?: ReasoningEffort[];
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> & {
+    /** Upstream picker visibility when the model provider exposes it. */
+    visibility?: "list" | "hide" | "none";
+    /** Compatibility flag used by providers whose catalog exposes a hidden boolean. */
+    hidden?: boolean;
+  };
 }
 
 /** Canonical token usage accounting shared across inference@1 and agent@1. */
