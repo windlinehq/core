@@ -645,3 +645,115 @@ test("issuing credentials and attaching identities respect the actor's grants", 
     });
   });
 });
+
+const authContextPlugin = `
+  export let context;
+  export default { init(value) { context = value; }, scopes: { "auth@1": {} } };
+`;
+
+test("detach revokes just one login identity, including self-minted tokens and signed delegations", async () => {
+  await withTempHome(async (home) => {
+    const local = await writePlugin(home, "local", { provides: ["auth@1"] }, authContextPlugin);
+    const oidc = await writePlugin(home, "oidc", { provides: ["auth@1"] }, authContextPlugin);
+    const ui = await writePlugin(home, "ui", {}, contextPlugin);
+    const saved = await withCore({ home }, async (core) => {
+      const { permissions: p, tokens } = core;
+      p.createUser("member");
+      p.createUser("other");
+      p.attachAuth("member", "local", "one");
+      p.attachAuth("member", "local", "two");
+      p.attachAuth("other", "local", "three");
+      p.attachAuth("member", "oidc", "one");
+      const issuer = (await pluginContext(local)).tokens;
+      const client = (await pluginContext(ui)).tokens;
+      const root = core.getRootCliToken();
+      const actor = { token: root };
+      const userId = "member";
+      expect(() => issuer.mint({ userId, actor })).toThrow(/externalId/);
+      expect(() => issuer.mint({ userId, externalId: "three", actor })).toThrow(/not attached/);
+      expect(() => client.mint({ userId, externalId: "one", actor })).toThrow(/auth@1/);
+      const a = issuer.mint({ userId, externalId: "one", actor });
+      const b = issuer.mint({ userId, externalId: "two", actor });
+      const other = issuer.mint({ userId: "other", actor });
+      const sso = (await pluginContext(oidc)).tokens.mint({ userId, actor });
+      const generic = tokens.mint({ userId, label: "local" });
+      const child = client.mint({ userId, actor: { token: a.token } });
+      const { delegation } = tokens.signDelegation({ token: a.token, plugin: "ui" });
+      const delegated = client.mint({ userId, actor: { delegation } });
+      expect(() => issuer.mint({ userId, externalId: "two", actor: { token: a.token } }))
+        .toThrow(/change the login identity/);
+      expect(p.detachAuth("local", "one")).toBe(true);
+      expect(p.detachAuth("local", "one")).toBe(false);
+      expect(p.resolveAuthAttachment("local", "two")).toBe(userId);
+      expect(p.resolveAuthAttachment("oidc", "one")).toBe(userId);
+      p.attachAuth(userId, "local", "one");
+      const fresh = issuer.mint({ userId, externalId: "one", actor });
+      return {
+        invalid: [a.token, child.token, delegated.token], delegation,
+        valid: [b.token, other.token, sso.token, generic.token, root, fresh.token],
+      };
+    });
+    await withCore({ home }, (core) => {
+      for (const token of saved.invalid) expect(() => core.tokens.verify(token)).toThrow(/revoked/);
+      expect(() => core.tokens.verifyDelegation(saved.delegation)).toThrow(/revoked/);
+      for (const token of saved.valid) expect(core.tokens.verify(token)).toBeDefined();
+    });
+  });
+});
+
+test("provider revocation is scoped, permission checked, and leaves credentials attached", async () => {
+  await withTempHome(async (home) => {
+    const local = await writePlugin(home, "local", { provides: ["auth@1"] }, authContextPlugin);
+    const ui = await writePlugin(home, "ui", {}, contextPlugin);
+    await withCore({ home }, async (core) => {
+      const { permissions: p, tokens } = core;
+      const issuer = (await pluginContext(local)).tokens;
+      const client = (await pluginContext(ui)).tokens;
+      const actor = { token: core.getRootCliToken() };
+      const provider = "local";
+      for (const id of ["alice", "bob"]) {
+        p.createUser(id);
+        p.attachAuth(id, provider, id);
+      }
+      const mint = (userId: string) => issuer.mint({ userId, actor }).token;
+      const a = mint("alice"), b = mint("bob");
+      const target = { userId: "alice", provider };
+      expect(() => client.revokeProviderTokens(target)).toThrow(/not attached/);
+      expect(() => issuer.revokeProviderTokens({ ...target, provider: "oidc" })).toThrow(/not attached/);
+      expect(() => client.revokeProviderTokens({ ...target, actor: { token: b } })).toThrow(/tokens.revoke/);
+      expect(tokens.verify(a).userId).toBe("alice");
+      expect(issuer.revokeProviderTokens(target)).toBe(1);
+      expect(issuer.revokeProviderTokens(target)).toBe(0);
+      expect(() => tokens.verify(a)).toThrow(/revoked/);
+      expect(tokens.verify(b).userId).toBe("bob");
+      const fresh = mint("alice");
+      expect(client.revokeProviderTokens({ ...target, actor: { token: fresh } })).toBe(1);
+      expect(() => tokens.verify(fresh)).toThrow(/revoked/);
+      expect(p.resolveAuthAttachment(provider, "alice")).toBe("alice");
+      expect(tokens.revokeProviderTokens({ userId: "bob", provider })).toBe(1);
+      expect(() => tokens.verify(b)).toThrow(/revoked/);
+    });
+  });
+});
+
+test("user revoke signs out one or all provider identities without affecting the root CLI", async () => {
+  await withTempHome(async (home) => {
+    const dir = await writePlugin(home, "local", { provides: ["auth@1"] }, authContextPlugin);
+    await withCore({ home }, async (core) => {
+      const { permissions, tokens } = core;
+      const root = core.getRootCliToken();
+      const issuer = (await pluginContext(dir)).tokens;
+      const logins = ["one", "two"].map(externalId => {
+        permissions.attachAuth("root", "local", externalId);
+        return issuer.mint({ userId: "root", externalId, actor: { token: root } }).token;
+      });
+      expect((await cli(home, "user", "revoke", "root", "local", "one")).out).toEqual(["Revoked 1 token."]);
+      expect(() => tokens.verify(logins[0])).toThrow(/revoked/);
+      expect(tokens.verify(logins[1]).userId).toBe("root");
+      expect((await cli(home, "user", "revoke", "root", "local")).out).toEqual(["Revoked 1 token."]);
+      expect(() => tokens.verify(logins[1])).toThrow(/revoked/);
+      expect(tokens.verify(root).userId).toBe("root");
+      expect(permissions.listAuthAttachments("root")).toHaveLength(2);
+    });
+  });
+});

@@ -496,3 +496,47 @@ test("invalid clock readings cannot bypass token or delegation expiry", () => {
   expect(() => tokens.verifyDelegation(delegation)).toThrow(/clock/);
   expect(() => tokens.mint({ userId: "root" })).toThrow(/clock/);
 });
+
+test("opening an older store keeps unattributed logins separate from new provider logins", () => {
+  const home = createTempHome();
+  const original = openPermissionsStore(home);
+  const login = { userId: "member", label: "local" };
+  let legacy;
+  try {
+    original.createUser(login.userId);
+    original.attachAuth(login.userId, "local", "alice");
+    legacy = createTokenManager({ home, store: original }).mint(login);
+  } finally {
+    original.close();
+  }
+  const old = new Database(coreDbPath(home));
+  old.exec("DROP TABLE token_auth");
+  old.close();
+
+  const store = createStore(home);
+  const tokens = createTokenManager({ home, store });
+  const current = tokens.mint(login, { provider: "local", externalId: "alice" });
+  expect(store.detachAuth("local", "alice")).toBe(true);
+  expect(() => tokens.verify(current.token)).toThrow(/revoked/);
+  expect(tokens.verify(legacy.token).userId).toBe("member");
+  expect(() => tokens.mint(login, { provider: "local", externalId: "alice" })).toThrow(/not attached/);
+});
+
+test("an interrupted detach rolls back its token revocations", () => {
+  const home = createTempHome();
+  const store = createStore(home);
+  store.createUser("member");
+  store.attachAuth("member", "local", "alice");
+  const tokens = createTokenManager({ home, store });
+  const { token } = tokens.mint({ userId: "member" }, { provider: "local", externalId: "alice" });
+  const db = new Database(coreDbPath(home));
+  try {
+    db.exec(`CREATE TRIGGER abort_detach BEFORE DELETE ON auth_attachments
+      BEGIN SELECT RAISE(ABORT, 'detach failed'); END;`);
+    expect(() => store.detachAuth("local", "alice")).toThrow(/detach failed/);
+    expect(store.resolveAuthAttachment("local", "alice")).toBe("member");
+    expect(tokens.verify(token).userId).toBe("member");
+  } finally {
+    db.close();
+  }
+});

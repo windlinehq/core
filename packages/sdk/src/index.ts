@@ -46,6 +46,7 @@ export type {
   PluginRunInvocation,
   ScopeHandle,
   ScopeImplementation,
+  RevokeProviderTokensInput,
   ScopesHandle,
   SignedDelegation,
   SignDelegationInput,

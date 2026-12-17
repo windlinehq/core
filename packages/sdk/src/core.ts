@@ -170,9 +170,20 @@ export interface PermissionsHandle {
 }
 
 export interface MintTokenInput {
+  /** For auth@1 providers, the verified identity attached to this user. Required if ambiguous. */
+  readonly externalId?: string;
   readonly userId: string;
   readonly ttlMs?: number;
   readonly label?: string;
+  readonly actor?: AdminActor;
+}
+
+export interface RevokeProviderTokensInput {
+  readonly userId: string;
+  /** Canonical auth plugin name. */
+  readonly provider: string;
+  /** Omit to revoke all logins through this provider for this user. */
+  readonly externalId?: string;
   readonly actor?: AdminActor;
 }
 
@@ -226,6 +237,8 @@ export interface TokensHandle {
   readonly mint: (input: MintTokenInput) => MintedToken;
   readonly verify: (token: string) => VerifiedToken;
   readonly revoke: (tokenOrId: string, actor?: AdminActor) => boolean;
+  /** Revoke matching tokens without detaching any identities. Returns the number newly revoked. */
+  readonly revokeProviderTokens: (input: RevokeProviderTokensInput) => number;
   readonly signDelegation: (input: SignDelegationInput) => SignedDelegation;
   readonly verifyDelegation: (delegation: string, options?: VerifyDelegationOptions) => VerifiedDelegation;
   readonly revokeDelegation: (delegationId: string, actor?: AdminActor) => boolean;

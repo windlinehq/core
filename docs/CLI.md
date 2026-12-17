@@ -22,6 +22,11 @@ uses those paths. The `home`, `config path`, `config show`,
 | `windline service install` | Registers a per-user background service and starts it immediately. |
 | `windline service start`, `stop`, `restart` | Controls the installed service through the platform's service manager. |
 | `windline service uninstall` | Stops the service and removes its registration. |
+| `windline user create <id>` | Creates a Core user without a login method. |
+| `windline user list` | Prints one user ID per line, sorted by ID. |
+| `windline user info <id>` | Prints the account, groups, auth attachments and effective permission lists as JSON. |
+| `windline user revoke <id> <provider> [external-id]` | Revokes tokens for one provider or one specific identity and prints the number revoked. |
+| `windline user delete <id>` | Deletes the Core account and its Core records. The built-in `root` account cannot be deleted. |
 | `windline config path` | Path to `config.toml`, even if the file is missing. |
 | `windline config show` | UTF-8 text of `config.toml`, with comments and line endings as written. |
 | `windline config show <plugin>` | The named TOML table as indented JSON. An absent table is an error. The plugin need not be installed. |
@@ -34,6 +39,43 @@ uses those paths. The `home`, `config path`, `config show`,
 | `windline plugin <name-or-shortname> [args...]` | Runs the installed plugin's `run` function with the remaining arguments. |
 | `windline schema` | A JSON object keyed by plugin name, with schemas from valid manifests that declare one. |
 | `windline schema <plugin>` | One schema as JSON. A missing or rejected plugin or an absent declaration is an error. |
+
+## Managing users
+
+These commands operate directly on the selected home's Core database. They
+do not start plugins or require a working login provider. Anyone with write
+access to this database can administer the instance.
+
+```sh
+windline user create asher
+windline user list
+windline user info asher
+```
+
+Use a provider's setup command to link credentials to an existing user.
+The user ID stays the same across providers. In `info`, `authAttachments`
+lists the provider names and external IDs. The `effectivePermissions`
+lists combine user and group rules. Denies take precedence, and `root`
+always has `*`.
+
+To sign out one identity, pass the provider's canonical name and the external
+ID shown in `info`. Omit the external ID to sign out all of that user's
+identities on that provider.
+
+```sh
+windline user revoke asher windline-local alice
+windline user revoke asher windline-local
+```
+
+Revocation preserves the attachment, so the user can sign in again.
+Detaching through the provider removes the link and revokes that identity's
+tokens. Both operations invalidate delegations signed with those tokens.
+Tokens issued before Core recorded provider identities have no reliable
+attribution and remain valid until expiry or individual revocation.
+
+`windline user delete asher` permanently removes the Core user, tokens,
+memberships, grants, denies and attachments. It leaves plugin-owned data
+on disk. Check plugin records before reusing an ID.
 
 ## Updating checkouts
 

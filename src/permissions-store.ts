@@ -13,6 +13,12 @@ export const ROOT_USER_ID = "root";
 
 const ENTITY_ID_RE = /^[a-zA-Z0-9._:@-]+$/;
 
+export interface TokenSource {
+  readonly provider?: string;
+  readonly externalId?: string;
+  readonly parentTokenId?: string;
+}
+
 export interface TokenRow {
   readonly id: string;
   readonly userId: string;
@@ -65,7 +71,8 @@ export interface PermissionsStore {
   getEffectiveLists(userId: string): { allow: string[]; deny: string[] };
   hasPermission(userId: string, node: string): boolean;
 
-  insertToken(row: TokenRow): void;
+  insertToken(row: TokenRow, source?: TokenSource): void;
+  revokeProviderTokens(userId: string, provider: string, externalId: string | undefined, now: number): number;
   findTokenByHash(hash: string): TokenRow | null;
   findTokenById(id: string): TokenRow | null;
   revokeTokenById(id: string, now: number): boolean;
@@ -240,6 +247,13 @@ export function openPermissionsStore(home: string): PermissionsStore {
     );
     CREATE INDEX IF NOT EXISTS idx_tokens_user_id ON tokens(user_id);
 
+    CREATE TABLE IF NOT EXISTS token_auth (
+      token_id TEXT PRIMARY KEY REFERENCES tokens(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      external_id TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_token_auth_identity ON token_auth(provider, external_id);
+
     CREATE TABLE IF NOT EXISTS revoked_delegations (
       delegation_id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -288,6 +302,59 @@ export function openPermissionsStore(home: string): PermissionsStore {
       throw new Error(`Group ${JSON.stringify(groupId)} does not exist.`);
     }
   }
+
+  // The binding and the token must commit together, serialized with detach and revocation.
+  const insertToken = db.transaction((row: TokenRow, source?: TokenSource) => {
+    let { provider, externalId } = source ?? {};
+    if (source?.parentTokenId) {
+      const parent = db.query(
+        `SELECT a.provider, a.external_id FROM tokens t LEFT JOIN token_auth a ON t.id = a.token_id
+         WHERE t.id = ? AND t.user_id = ? AND t.revoked_at IS NULL`,
+      ).get(source.parentTokenId, row.userId) as { provider: string | null; external_id: string | null } | null;
+      if (!parent) throw new Error("Minting token is invalid or revoked.");
+      // A user can mint another token for themselves. It must keep the same login origin.
+      if (parent.provider !== null) {
+        if ((provider !== undefined && provider !== parent.provider) ||
+            (externalId !== undefined && externalId !== parent.external_id)) {
+          throw new Error("Cannot change the login identity of a derived token.");
+        }
+        provider = parent.provider;
+        externalId = parent.external_id!;
+      }
+    }
+
+    if (provider !== undefined) {
+      if (externalId === undefined) {
+        const matches = db.query(
+          "SELECT external_id FROM auth_attachments WHERE user_id = ? AND provider = ? LIMIT 2",
+        ).all(row.userId, provider) as { external_id: string }[];
+        if (matches.length !== 1) throw new Error("Expected one attached identity. Supply a verified externalId.");
+        externalId = matches[0].external_id;
+      } else {
+        assertNonEmptyString(externalId, "external id");
+        if (store.resolveAuthAttachment(provider, externalId) !== row.userId) {
+          throw new Error("Auth identity is not attached to this user.");
+        }
+      }
+    }
+
+    db.query(
+      `INSERT INTO tokens (id, user_id, token_hash, label, created_at, expires_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(row.id, row.userId, row.tokenHash, row.label, row.createdAt, row.expiresAt, row.revokedAt);
+    if (provider !== undefined) {
+      db.query("INSERT INTO token_auth (token_id, provider, external_id) VALUES (?, ?, ?)")
+        .run(row.id, provider, externalId!);
+    }
+  });
+
+  const detachAuth = db.transaction((provider: string, externalId: string) => {
+    const userId = store.resolveAuthAttachment(provider, externalId);
+    if (userId === null) return false;
+    store.revokeProviderTokens(userId, provider, externalId, Date.now());
+    db.query("DELETE FROM auth_attachments WHERE provider = ? AND external_id = ?").run(provider, externalId);
+    return true;
+  });
 
   const store: PermissionsStore = {
     dbPath,
@@ -454,11 +521,8 @@ export function openPermissionsStore(home: string): PermissionsStore {
       return { userId, provider, externalId, createdAt };
     },
 
-    detachAuth(provider: string, externalId: string): boolean {
-      const result = db
-        .query("DELETE FROM auth_attachments WHERE provider = ? AND external_id = ?")
-        .run(provider, externalId);
-      return result.changes > 0;
+    detachAuth(provider, externalId) {
+      return detachAuth.immediate(provider, externalId);
     },
 
     resolveAuthAttachment(provider: string, externalId: string): string | null {
@@ -601,19 +665,19 @@ export function openPermissionsStore(home: string): PermissionsStore {
       return evaluatePermission(userId, node, allow, deny);
     },
 
-    insertToken(row: TokenRow): void {
-      db.query(
-        `INSERT INTO tokens (id, user_id, token_hash, label, created_at, expires_at, revoked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        row.id,
-        row.userId,
-        row.tokenHash,
-        row.label,
-        row.createdAt,
-        row.expiresAt,
-        row.revokedAt,
-      );
+    insertToken(row, source) {
+      insertToken.immediate(row, source);
+    },
+
+    revokeProviderTokens(userId, provider, externalId, timestamp) {
+      assertNonEmptyString(provider, "auth provider");
+      if (externalId !== undefined) assertNonEmptyString(externalId, "external id");
+      return db.query(
+        `UPDATE tokens SET revoked_at = ?
+         WHERE user_id = ? AND revoked_at IS NULL AND id IN (
+           SELECT token_id FROM token_auth WHERE provider = ? AND (? IS NULL OR external_id = ?)
+         )`,
+      ).run(timestamp, userId, provider, externalId ?? null, externalId ?? null).changes;
     },
 
     findTokenByHash(hash: string): TokenRow | null {

@@ -76,13 +76,14 @@ and the core permissions SQLite database in the Windline data directory.
 - [x] Support LuckPerms-style trailing `.*` wildcards and bare `*`, rejecting mid-path wildcards and malformed nodes, with deny-always-wins across user and groups.
 - [x] Enforce `permissions.edit` and grant-only-what-you-hold for user/group grants, group memberships, and deny removal, plus `users.manage`, per-user `authentication.<encoded-user>.mintToken` (auto-granted on user creation and backfilled once for existing users), and `tokens.revoke`.
 - [x] Mint, verify, and manually revoke SHA-256 hashed opaque login tokens with configurable default and maximum TTLs and no refresh tokens.
+- [x] Revoke tokens by user and provider, optionally scoped to one identity, and revoke an identity's tokens on detach.
 - [x] Mint and persist `root`'s long-lived CLI token (`data/root-cli.token`, mode `0o600`) and pass it directly in `windline plugin run`.
 - [x] Sign and verify Ed25519 delegations (`data/core-delegation.key`, mode `0o600`) requiring a valid user token to sign, checking signature, expiry, revocation, and delegated plugin/caller match.
 - [x] Expose `context.permissions` and `context.tokens` with cross-plugin checks considering both the verified user and the calling plugin principal, plus `checkBoth` for two-user permission intersection checks.
 
 ## 9. CLI (`windline`)
 
-- [x] Build the `windline` CLI embedded in core (`home`, `config path/show/validate/set/unset`, `plugin list/install/run`, `schema`, `--help`).
+- [x] Build the `windline` CLI embedded in core (`home`, `user create/list/info/delete/revoke`, `config path/show/validate/set/unset`, `plugin list/install/run`, `schema`, `--help`).
 - [x] Support `windline plugin install <source>` from GitHub URLs (with stall detection and TTY spinner) without npm.
 - [x] Support `windline plugin run <plugin> [args...]` passing `root`'s long-lived CLI token directly.
 

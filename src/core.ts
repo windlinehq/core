@@ -290,6 +290,7 @@ export async function startCore(options: StartCoreOptions = {}) {
         checkActive,
       });
       const tokensApi = createPluginTokensHandle({
+        authProvider: manifest.provides.includes("auth@1"),
         store,
         tokens,
         pluginName: name,

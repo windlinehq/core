@@ -32,7 +32,7 @@ import type {
   VerifyDelegationOptions,
 } from "@windline/sdk";
 import { assertValidPermissionNode } from "./permissions-match";
-import { ROOT_USER_ID, type PermissionsStore } from "./permissions-store";
+import { ROOT_USER_ID, type PermissionsStore, type TokenSource } from "./permissions-store";
 
 export const DEFAULT_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_TOKEN_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -50,13 +50,18 @@ export interface TokenManagerOptions {
 }
 
 export interface TokenManager {
-  mint(input: { userId: string; ttlMs?: number; label?: string }): MintedToken;
+  mint(input: { userId: string; ttlMs?: number; label?: string }, source?: TokenSource): MintedToken;
+  revokeProviderTokens(userId: string, provider: string, externalId?: string): number;
   verify(rawToken: string): VerifiedToken;
   findTokenOwner(tokenOrId: string): { tokenId: string; userId: string } | null;
   revoke(tokenOrId: string): boolean;
   ensureRootCliToken(): string;
   signDelegation(input: SignDelegationInput): SignedDelegation;
   verifyDelegation(delegation: string, options?: VerifyDelegationOptions): VerifiedDelegation;
+  verifyDelegationWithToken(delegation: string, options?: VerifyDelegationOptions): {
+    verified: VerifiedDelegation;
+    tokenId: string;
+  };
   revokeDelegation(delegationId: string, userId: string): boolean;
   inspectDelegationUnverifiedOwner(
     delegationOrId: string,
@@ -275,7 +280,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
   }
 
   const manager: TokenManager = {
-    mint(input: { userId: string; ttlMs?: number; label?: string }): MintedToken {
+    mint(input, source) {
       const user = store.getUser(input.userId);
       if (!user) {
         throw new Error(`User ${JSON.stringify(input.userId)} does not exist.`);
@@ -296,7 +301,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
         createdAt,
         expiresAt,
         revokedAt: null,
-      });
+      }, source);
 
       return {
         tokenId,
@@ -341,6 +346,10 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
         ? store.findTokenByHash(hashToken(tokenOrId))
         : store.findTokenById(tokenOrId);
       return row ? { tokenId: row.id, userId: row.userId } : null;
+    },
+
+    revokeProviderTokens(userId, provider, externalId) {
+      return store.revokeProviderTokens(userId, provider, externalId, now());
     },
 
     revoke(tokenOrId: string): boolean {
@@ -439,7 +448,11 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
       };
     },
 
-    verifyDelegation(delegation: string, options?: VerifyDelegationOptions): VerifiedDelegation {
+    verifyDelegation(delegation, options) {
+      return manager.verifyDelegationWithToken(delegation, options).verified;
+    },
+
+    verifyDelegationWithToken(delegation, options) {
       const claims = verifySignature(delegation);
       const timestamp = now();
       if (claims.issuedAt > timestamp) {
@@ -487,7 +500,7 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
       }
       result.issuedAt = claims.issuedAt;
       result.expiresAt = claims.expiresAt;
-      return Object.freeze(result) as unknown as VerifiedDelegation;
+      return { verified: Object.freeze(result) as unknown as VerifiedDelegation, tokenId: claims.tokenId };
     },
 
     revokeDelegation(delegationId: string, userId: string): boolean {

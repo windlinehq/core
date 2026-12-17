@@ -675,3 +675,67 @@ test("direct plugin collisions are rejected before startup and explicit run stay
     expect(await readFile(join(invalid, "windline.json"), "utf8")).toContain('"name":"other"');
   });
 });
+
+test("user commands manage Core accounts without starting plugins or granting a login", async () => {
+  await withCliHome(async (home, pluginDir) => {
+    const run = (...args: string[]) => invokeCli(["user", ...args], { home });
+    expect((await run("list")).out).toEqual(["root"]);
+    expect(await run("create", "asher")).toEqual({ code: 0, out: ['Created user "asher".'], err: [] });
+    expect((await run("create", "asher")).code).toBe(1);
+    expect((await run("create", "invalid id")).code).toBe(1);
+    expect((await run("list")).out).toEqual(["asher", "root"]);
+    expect(JSON.parse((await run("info", "asher")).out[0])).toMatchObject({
+      id: "asher", groups: [], authAttachments: [],
+      effectivePermissions: { allow: ["authentication.asher.mintToken"], deny: [] },
+    });
+    expect(JSON.parse((await run("info", "root")).out[0]).effectivePermissions).toEqual({
+      allow: ["*"], deny: [],
+    });
+    expect((await run("delete", "root")).code).toBe(1);
+    expect((await run("delete", "asher")).code).toBe(0);
+    for (const action of ["info", "delete"]) expect((await run(action, "asher")).code).toBe(1);
+    expect((await run("list")).out).toEqual(["root"]);
+    expect(existsSync(join(pluginDir, "imported"))).toBe(false);
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+  });
+});
+
+test("user info includes identities, group grants and denies, and delete invalidates login tokens", async () => {
+  await withTempHome(async (home) => {
+    const core = await startCore({ home });
+    try {
+      const p = core.permissions;
+      p.createUser("member", { displayName: "Example" });
+      p.createGroup("editors");
+      p.addUserToGroup("member", "editors");
+      p.grantGroupPermission("editors", "notes.*");
+      p.denyUserPermission("member", "notes.delete");
+      p.attachAuth("member", "local", "alice");
+      p.attachAuth("member", "oidc", "alice");
+      const login = core.tokens.mint({ userId: "member" });
+      const info = await invokeCli(["user", "info", "member"], { home });
+      expect(JSON.parse(info.out[0])).toEqual({
+        ...p.getUser("member"),
+        groups: ["editors"],
+        authAttachments: p.listAuthAttachments("member"),
+        effectivePermissions: { allow: ["authentication.member.mintToken", "notes.*"], deny: ["notes.delete"] },
+      });
+      expect((await invokeCli(["user", "delete", "member"], { home })).code).toBe(0);
+      expect(p.resolveAuthAttachment("local", "alice")).toBeNull();
+      expect(p.resolveAuthAttachment("oidc", "alice")).toBeNull();
+      expect(() => core.tokens.verify(login.token)).toThrow();
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("rejects malformed user commands before opening the database", async () => {
+  await withTempHome(async (home) => {
+    for (const args of [[], ["create"], ["info"], ["list", "extra"], ["delete"], ["delete", "a", "b"],
+      ["revoke", "a"], ["revoke", "a", "local", "id", "extra"], ["other"]]) {
+      expect((await invokeCli(["user", ...args], { home })).code).toBe(2);
+    }
+    expect(existsSync(join(home, "data"))).toBe(false);
+  });
+});

@@ -27,6 +27,7 @@ interface HandleOptions {
 }
 
 interface PluginOptions extends HandleOptions {
+  authProvider?: boolean;
   pluginName: string;
   principal: string;
   checkActive: () => void;
@@ -41,6 +42,7 @@ interface ResolvedActor {
   subset?: readonly string[];
   callerPrincipal?: string;
   authenticatedByToken?: boolean;
+  tokenId?: string;
 }
 
 function bindHandle<T extends object>(methods: T, check: () => void): T {
@@ -87,14 +89,15 @@ function createAuthorization(
       throw new Error("Actor credentials require exactly one of token or delegation.");
     }
     if (token !== undefined) {
-      return { userId: tokens.verify(token).userId, authenticatedByToken: true };
+      const { userId, tokenId } = tokens.verify(token);
+      return { userId, tokenId, authenticatedByToken: true };
     }
 
     if (pluginName === undefined) {
       throw new Error("Delegated administration requires a plugin context.");
     }
-    const verified = tokens.verifyDelegation(delegation!, { expectedPlugin: pluginName });
-    return { userId: verified.userId, subset: verified.permissions, callerPrincipal: principal };
+    const { verified, tokenId } = tokens.verifyDelegationWithToken(delegation!, { expectedPlugin: pluginName });
+    return { userId: verified.userId, tokenId, subset: verified.permissions, callerPrincipal: principal };
   }
 
   function checkCallerRestriction(caller: string | undefined, node: string): string | null {
@@ -448,13 +451,21 @@ function createTokensHandle(
   const { TOKENS_REVOKE } = PERMISSION_NODES;
   const pluginName = plugin?.pluginName;
 
+  const authProvider = plugin?.authProvider ? plugin.pluginName : undefined;
   return bindHandle<TokensHandle>({
     mint(input) {
-      const { actor, userId, ttlMs, label } = input;
+      const { actor, userId, ttlMs, label, externalId } = input;
       const resolved = resolveActor(actor);
       requireActorPermission(resolved, mintTokenPermissionNode(userId), "minting a token");
       requireAccountAccess(resolved, userId, "minting a token");
-      return tokens.mint({ userId, ttlMs, label });
+      if (externalId !== undefined && !authProvider) {
+        throw new Error("Only an auth@1 provider can supply an externalId.");
+      }
+      return tokens.mint({ userId, ttlMs, label }, {
+        provider: authProvider,
+        externalId,
+        parentTokenId: resolved.userId === userId ? resolved.tokenId : undefined,
+      });
     },
     verify: (token) => tokens.verify(token),
     revoke(tokenOrId, actor) {
@@ -464,6 +475,16 @@ function createTokensHandle(
       }
       requireActorPermission(resolved, TOKENS_REVOKE, "revoking a token");
       return tokens.revoke(tokenOrId);
+    },
+    revokeProviderTokens({ userId, provider, externalId, actor }) {
+      // An auth provider may end its own logins (e.g. password reset) without global revoke rights.
+      if (actor !== undefined || !authProvider || provider !== authProvider) {
+        const resolved = resolveActor(actor);
+        if (!resolved.authenticatedByToken || resolved.userId !== userId) {
+          requireActorPermission(resolved, TOKENS_REVOKE, "revoking provider tokens");
+        }
+      }
+      return tokens.revokeProviderTokens(userId, provider, externalId);
     },
     signDelegation: (input) => tokens.signDelegation(input),
     verifyDelegation(delegation, options) {

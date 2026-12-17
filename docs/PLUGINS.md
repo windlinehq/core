@@ -50,7 +50,7 @@ The context passed to `init` contains:
 - `scope(ref)` for single-provider scopes
 - `scopes` (`providers(ref)`, `call(ref, providerName, method, ...args)`, `as(suffix)`)
 - `permissions` (`check(...)`, `checkBoth(...)`, `mintTokenNode(...)`, plus permission-gated admin helpers for users, groups, principals, auth attachments, grants, and denies)
-- `tokens` (`mint(...)`, `verify(...)`, `revoke(...)`, `signDelegation(...)`, `verifyDelegation(...)`, `revokeDelegation(...)`)
+- `tokens` (`mint(...)`, `verify(...)`, `revoke(...)`, `revokeProviderTokens(...)`, `signDelegation(...)`, `verifyDelegation(...)`, `revokeDelegation(...)`)
 - `emit(ref, event, data, run?, options?)`
 
 Plugin authors can import these types from `@windline/sdk`.
@@ -298,3 +298,36 @@ handlers in `PluginDefinition.hooks`.
 `await core.stop()` stops new emits and scope calls, unloads started plugins in
 reverse start order, emits `core:PluginUnloaded` to snapshotted listeners, and
 closes the SQLite database.
+
+## Provider logins and sign-out
+
+After verifying credentials, an `auth@1` provider resolves the attached user
+and supplies the verified external ID when minting a login.
+
+```ts
+const userId = context.permissions.resolveAuthAttachment(context.name, externalId);
+if (userId === null) throw new Error("Login failed.");
+const login = context.tokens.mint({ userId, externalId });
+```
+
+Core records the provider's canonical plugin name from its manifest.
+The identity must belong to the target user. If a provider omits
+`externalId`, Core can infer it only when the user has exactly one
+attachment to that provider. The normal mint permission checks still apply.
+A token minted for the same user using a provider token or its delegation
+keeps the original binding. Token labels carry no authority.
+
+For a password change or a provider sign-out, call
+`context.tokens.revokeProviderTokens({ userId, provider: context.name, externalId })`.
+Omit `externalId` to cover every identity the user has on this provider.
+The return value counts newly revoked tokens. Repeating the operation
+without new logins returns zero. This operation preserves identity links.
+
+An `auth@1` provider can revoke its own logins without supplying an actor.
+A user can supply their raw token as the actor to revoke their own logins.
+Other callers need `tokens.revoke`. An authorized
+`context.permissions.detachAuth(provider, externalId, actor)` automatically
+revokes the matching tokens in the same transaction that removes the link.
+Reattaching an identity never restores revoked tokens. Provider sign-out
+leaves unrelated logins, legacy tokens without attribution and the root
+CLI token alone.
