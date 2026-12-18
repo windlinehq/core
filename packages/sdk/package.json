@@ -1,6 +1,6 @@
 {
   "name": "@windline/sdk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "TypeScript scope contracts, core runtime types, and permission node helpers for Windline plugins.",
   "license": "AGPL-3.0-only",
   "type": "module",
