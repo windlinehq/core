@@ -52,7 +52,6 @@ export interface ContextPullRequest {
   workspaceDir: string;
   ownerUserId: string;
   model?: ContextPullModelInfo;
-  activePaths?: string[];
   systemPromptBudgetTokens?: number;
   toolSchemaTokens?: number;
   attachmentTokens?: number;
@@ -232,7 +231,6 @@ export interface ReadSkillInput {
 
 export interface ListInstructionFilesInput {
   workspaceDir: string;
-  activePaths?: string[];
 }
 
 export type InstructionFileScope = "user" | "project" | "rule";
@@ -293,7 +291,6 @@ export interface ContextBuildPromptEvent {
   ownerUserId: string;
   caller: string;
   modelId?: string;
-  activePaths?: string[];
   systemPromptBudgetTokens?: number;
   toolSchemaTokens?: number;
   attachmentTokens?: number;
