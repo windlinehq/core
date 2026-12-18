@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { INFERENCE_ERROR_CODES } from "@windline/sdk";
 import type {
   ConfigRecord,
   LifecycleSeverity,
@@ -56,6 +57,7 @@ const arrayReverse = Array.prototype.reverse;
 const mapForEach = Map.prototype.forEach;
 const numberToString = Number.prototype.toString;
 const stringCharCodeAt = String.prototype.charCodeAt;
+const stringSlice = String.prototype.slice;
 const stringPadStart = String.prototype.padStart;
 const clone = structuredClone;
 
@@ -131,7 +133,13 @@ export async function startCore(options: StartCoreOptions = {}) {
   }
   checkScopeCardinality(valid.map(({ manifest }) => manifest));
 
-  const events = createEventBus({ checkTimeoutMs: options.checkTimeoutMs });
+  const events = createEventBus({
+    checkTimeoutMs: options.checkTimeoutMs,
+    onHookFailure(principal, key, stage) {
+      const name = reflectApply(stringSlice, principal, ["plugin:".length]);
+      logSafely(singleLine(`plugin ${name}: Hook ${key} ${stage}.`));
+    },
+  });
   const store = openPermissionsStore(home);
   let tokens: ReturnType<typeof createTokenManager>;
   try {
@@ -168,6 +176,19 @@ export async function startCore(options: StartCoreOptions = {}) {
 
   const registry = createScopeRegistry({
     scopeCallTimeoutMs: options.scopeCallTimeoutMs,
+    onCallFailure({ plugin, ref, method, error }) {
+      // Caller suffixes can be login challenges. Arguments and error messages can contain secrets.
+      let detail = "";
+      if (ref === "inference@1" && error && typeof error === "object") {
+        const failure = objectGetOwnPropertyDescriptor(error, "inferenceError")?.value;
+        const code = failure && objectGetOwnPropertyDescriptor(failure, "code")?.value;
+        if (typeof code === "string" && objectHasOwn(INFERENCE_ERROR_CODES, code)) {
+          if (code === "cancelled") return;
+          detail = ` code=${code}`;
+        }
+      }
+      logSafely(singleLine(`plugin ${plugin}: ${ref}.${method} failed${detail}`));
+    },
     onCallTimeout({ plugin, ref, method, timeoutMs }) {
       if (stopped || !started.has(plugin)) return;
       const reason = `Scope call "${ref}.${method}" timed out after ${timeoutMs}ms.`;

@@ -107,6 +107,13 @@ as `\uXXXX` escapes. The logger throws `TypeError` for a message of any other
 type. It works during `init` and throws after a failed start, crash, unload, or
 stop.
 
+Core also reports scope methods that throw or reject and hooks that throw,
+reject or time out. These lines identify the provider and operation. They
+omit caller suffixes, arguments, payloads and exception messages. Use
+`context.log` for failures returned as values and for recovery paths that
+would otherwise be invisible. Keep credentials and request content out of
+diagnostics.
+
 ## Scopes
 
 The SDK exports a read-only `scopes` catalog. Each entry has `name`, `version`,

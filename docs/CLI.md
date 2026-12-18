@@ -203,6 +203,13 @@ hooks. Only one CLI runtime can own a home at a time. A second start fails
 and stopping an idle home succeeds. `windline runtime start --home <dir>`
 can pin the home explicitly, as the Windows task does.
 
+Plugin diagnostics go to stderr in the foreground. On Linux, follow the
+installed user service with `journalctl --user -u windline.service -f`.
+Look for `plugin <name>:` to identify the source. For a failed turn, search
+for the same `run=<uuid>` in Agent and inference logs. The provider reports
+the error category, retryability and elapsed milliseconds. A recovery
+message, such as a failed session resume, can precede a successful turn.
+
 Use `windline service install` to run Windline in the background at sign-in.
 Stop any foreground runtime for that home first. Installation records the
 current Bun executable, CLI path and Windline home. The service runs

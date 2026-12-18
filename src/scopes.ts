@@ -96,6 +96,7 @@ type ScopeEntry = { providers: Provider[]; consumers: string[] };
 
 export function createScopeRegistry(options?: {
   scopeCallTimeoutMs?: number;
+  onCallFailure?: (info: { plugin: string; ref: ScopeRef; method: string; error: unknown }) => void;
   onCallTimeout?: (info: { plugin: string; ref: ScopeRef; method: string; timeoutMs: number }) => void;
 }) {
   const timeoutMs = options?.scopeCallTimeoutMs;
@@ -146,16 +147,18 @@ export function createScopeRegistry(options?: {
     for (let i = 0; i < args.length; i++) {
       objectDefineProperty(callArgs, i + 1, { value: args[i], enumerable: true, configurable: true, writable: true });
     }
-    const result: unknown = reflectApply(fn, implementation, callArgs);
-    if (timeoutMs === undefined || timeoutMs <= 0 || !numberIsFinite(timeoutMs)) return result;
-
-    const callPromise: Promise<unknown> = reflectApply(promiseResolve, NativePromise, [result]);
     let timer: ReturnType<typeof scheduleTimeout> | undefined;
+    let timedOut = false;
     try {
+      const result: unknown = reflectApply(fn, implementation, callArgs);
+      if (timeoutMs === undefined || timeoutMs <= 0 || !numberIsFinite(timeoutMs)) return await result;
+
+      const callPromise: Promise<unknown> = reflectApply(promiseResolve, NativePromise, [result]);
       return await new NativePromise<unknown>((resolve, reject) => {
         // Keep observing the call even if the timer settles the race first.
         reflectApply(promiseThen, callPromise, [resolve, reject]);
         timer = scheduleTimeout(() => {
+          timedOut = true;
           try {
             options?.onCallTimeout?.({ plugin: name, ref, method, timeoutMs });
           } catch {
@@ -164,6 +167,11 @@ export function createScopeRegistry(options?: {
           reject(new NativeError(`Scope call "${ref}.${method}" on provider ${jsonStringify(name)} timed out after ${timeoutMs}ms.`));
         }, timeoutMs);
       });
+    } catch (error) {
+      if (!timedOut) {
+        try { options?.onCallFailure?.({ plugin: name, ref, method, error }); } catch { /* Preserve the provider failure. */ }
+      }
+      throw error;
     } finally {
       if (timer !== undefined) cancelTimeout(timer);
     }

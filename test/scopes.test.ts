@@ -343,3 +343,48 @@ test("calls the adapter for the exact version from one provider", async () => {
     expect(await readFile(join(home, "data", "consumer", "result.txt"), "utf8")).toBe("AGENT@2 EXAMPLE");
   });
 });
+
+test("logs provider and hook failures without caller suffixes, payloads, or exception text", async () => {
+  await withTempHome(async (home) => {
+    await writePlugin(home, "provider", { provides: ["inference@1"] }, `
+      export default {
+        scopes: { "inference@1": {
+          listModels() { throw Object.assign(new Error("private"), { inferenceError: { code: "auth" } }); },
+          async run() { throw new Error("private"); },
+        } },
+        init() {},
+      };
+    `);
+    const path = await writePlugin(home, "client", { require: ["inference@1"], provides: ["agent@1"], hooks: ["agent@1:ToolRun"] }, `
+      export let ctx;
+      export default {
+        init(context) { ctx = context; },
+        scopes: { "agent@1": {} },
+        hooks: { "agent@1:ToolRun": {
+          check() { throw new Error("private"); },
+          end() { throw new Error("private"); },
+        } },
+      };
+    `);
+    const lines: string[] = [];
+    const core = await startCore({ home, log(line) { lines.push(line); throw new Error("broken sink"); } });
+    try {
+      const { ctx } = await import(pathToFileURL(join(path, "main.ts")).href);
+      const handle = ctx.scopes.as("private");
+      for (const method of ["listModels", "run"]) {
+        await expect(handle.call("inference@1", "provider", method, "private")).rejects.toThrow("private");
+      }
+      const result = await ctx.emit("agent@1", "ToolRun", "private");
+      expect(result.cancelled).toBe(true);
+      expect(result.errors).toHaveLength(1);
+      expect(lines).toEqual([
+        "plugin provider: inference@1.listModels failed code=auth",
+        "plugin provider: inference@1.run failed",
+        "plugin client: Hook agent@1:ToolRun check failed.",
+        "plugin client: Hook agent@1:ToolRun end failed.",
+      ]);
+    } finally {
+      await core.stop();
+    }
+  });
+});

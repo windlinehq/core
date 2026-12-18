@@ -16,6 +16,7 @@ export const DEFAULT_CHECK_TIMEOUT_MS = 30_000;
 const objectCreate = Object.create;
 const objectDefineProperty = Object.defineProperty;
 const objectFreeze = Object.freeze;
+const objectIsFrozen = Object.isFrozen;
 const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const objectHasOwn = Object.hasOwn;
 const reflectApply = Reflect.apply;
@@ -29,12 +30,48 @@ const NativeError = Error;
 const NativeRangeError = RangeError;
 const NativeTypeError = TypeError;
 const NativePromise = Promise;
+const NativeWeakMap = WeakMap;
+const weakMapGet = WeakMap.prototype.get;
+const weakMapSet = WeakMap.prototype.set;
 const promiseResolve = Promise.resolve;
 const promiseThen = Promise.prototype.then;
 const clone = structuredClone;
 const nativeSetTimeout = setTimeout;
 const nativeClearTimeout = clearTimeout;
 const numberIsFinite = Number.isFinite;
+
+const EMPTY_FROZEN_LIST = objectFreeze([] as const);
+const EMPTY_EMIT_RESULT = objectFreeze({
+  __proto__: null,
+  cancelled: false,
+  cancels: EMPTY_FROZEN_LIST,
+  result: undefined,
+  errors: EMPTY_FROZEN_LIST,
+});
+const compiledSchemaCache = new NativeWeakMap<object, CompiledJsonSchema>();
+const compiledEditableFieldsCache = new NativeWeakMap<object, CompiledEditableFields>();
+
+function getCompiledSchema(raw: JsonSchema): CompiledJsonSchema {
+  if (typeof raw === "object" && raw !== null && objectIsFrozen(raw)) {
+    const cached = reflectApply(weakMapGet, compiledSchemaCache, [raw]) as CompiledJsonSchema | undefined;
+    if (cached !== undefined) return cached;
+    const compiled = compileJsonSchema(raw);
+    reflectApply(weakMapSet, compiledSchemaCache, [raw, compiled]);
+    return compiled;
+  }
+  return compileJsonSchema(raw);
+}
+
+function getCompiledEditableFields(raw: unknown): CompiledEditableFields {
+  if (typeof raw === "object" && raw !== null && objectIsFrozen(raw)) {
+    const cached = reflectApply(weakMapGet, compiledEditableFieldsCache, [raw]) as CompiledEditableFields | undefined;
+    if (cached !== undefined) return cached;
+    const compiled = compileEditableFields(raw);
+    reflectApply(weakMapSet, compiledEditableFieldsCache, [raw, compiled]);
+    return compiled;
+  }
+  return compileEditableFields(raw);
+}
 
 export type Hook = {
   key: string;
@@ -44,7 +81,7 @@ export type Hook = {
   end?: EventHooks["end"];
 };
 
-export type RegisteredHook = Hook & { by: string };
+export type RegisteredHook = Hook & { by: string; onFailure?: EventBusOptions["onHookFailure"] };
 
 export interface EventSchemaEntry {
   readonly key: string;
@@ -58,6 +95,7 @@ export interface EditableFieldsEntry {
 
 export interface EventBusOptions {
   readonly checkTimeoutMs?: number;
+  readonly onHookFailure?: (principal: string, key: string, stage: string) => void;
 }
 
 export type CoreLifecycleEventName = "PluginKIA" | "PluginMIA" | "PluginUnloaded";
@@ -191,6 +229,10 @@ function errorMessage(error: unknown): string {
   return "Unknown error.";
 }
 
+function reportHookFailure(hook: RegisteredHook, stage: string) {
+  try { hook.onFailure?.(hook.by, hook.key, stage); } catch { /* Preserve hook settlement. */ }
+}
+
 async function runEdit(
   hook: RegisteredHook,
   ref: ScopeRef,
@@ -206,6 +248,7 @@ async function runEdit(
     await edit?.(envelope);
     append(drafts, { by, draft: deepFreeze(clone(draft)) });
   } catch (error) {
+    reportHookFailure(hook, "edit failed");
     append(cancels, objectFreeze({ __proto__: null, by, reason: errorMessage(error) }));
   }
 }
@@ -249,6 +292,7 @@ async function runCheckWithTimeout(
       append(cancels, objectFreeze({ __proto__: null, by, ...(typeof reason === "string" ? { reason } : {}) }));
     }
   } catch (error) {
+    reportHookFailure(hook, `${hook.check ? "check" : "pre"} ${timedOut ? `timed out after ${checkTimeoutMs}ms` : "failed"}`);
     const reason = timedOut ? `Check hook timed out after ${checkTimeoutMs}ms.` : errorMessage(error);
     append(cancels, objectFreeze({ __proto__: null, by, reason }));
   } finally {
@@ -261,13 +305,18 @@ async function runEnd(hook: RegisteredHook, endInfo: EventEnd, errors: EventHook
   try {
     await end?.(endInfo);
   } catch (error) {
+    reportHookFailure(hook, "end failed");
     append(errors, objectFreeze({ __proto__: null, by, message: errorMessage(error) }));
   }
 }
 
 async function finishStage<T extends { readonly by: string }>(jobs: Promise<void>[], results: T[]): Promise<void> {
-  for (let i = 0; i < jobs.length; i++) await jobs[i];
-  reflectApply(arraySort, results, [(a: T, b: T) => a.by < b.by ? -1 : a.by > b.by ? 1 : 0]);
+  if (jobs.length > 0) {
+    for (let i = 0; i < jobs.length; i++) await jobs[i];
+  }
+  if (results.length > 1) {
+    reflectApply(arraySort, results, [(a: T, b: T) => a.by < b.by ? -1 : a.by > b.by ? 1 : 0]);
+  }
   objectFreeze(results);
 }
 
@@ -281,6 +330,7 @@ export function createEventBus(options?: EventBusOptions) {
     throw new NativeRangeError("Event bus checkTimeoutMs must be a positive finite number.");
   }
   const checkTimeoutMs: number = candidateTimeout;
+  const onFailure = options && ownValue(options, "onHookFailure") as EventBusOptions["onHookFailure"];
 
   const entries = objectCreate(null) as Record<string, RegisteredHook[] | undefined>;
   const schemas = objectCreate(null) as Record<string, CompiledJsonSchema | undefined>;
@@ -311,11 +361,11 @@ export function createEventBus(options?: EventBusOptions) {
         if (!isObject(emitOptions)) throw new NativeTypeError("Event emit options must be an object.");
         const rawSchema = ownValue(emitOptions, "schema");
         if (rawSchema !== undefined) {
-          perEmitValidator = compileJsonSchema(rawSchema as JsonSchema);
+          perEmitValidator = getCompiledSchema(rawSchema as JsonSchema);
         }
         const rawEditableFields = ownValue(emitOptions, "editableFields");
         if (rawEditableFields !== undefined) {
-          perEmitEditableFields = compileEditableFields(rawEditableFields);
+          perEmitEditableFields = getCompiledEditableFields(rawEditableFields);
         }
       }
 
@@ -325,11 +375,51 @@ export function createEventBus(options?: EventBusOptions) {
       const schemaValidator = perEmitValidator ?? schemas[`${principal}::${key}`];
       const allowedEditableFields = perEmitEditableFields ?? editableFieldsMap[`${principal}::${key}`];
 
+      // Fast path: when no hooks are registered and there is no run callback,
+      // nothing can observe or mutate the envelope. Still enforce schema validation.
+      if (hookCount === 0 && run === undefined) {
+        if (schemaValidator === undefined) {
+          return EMPTY_EMIT_RESULT as unknown as EmitResult<Result>;
+        }
+        try {
+          const validation = schemaValidator(data);
+          if (validation.valid) {
+            return EMPTY_EMIT_RESULT as unknown as EmitResult<Result>;
+          }
+          const cancel = objectFreeze({
+            __proto__: null,
+            by: "core",
+            reason: `Event payload failed schema validation. ${validation.message ?? "Validation failed."}`,
+          });
+          return objectFreeze({
+            __proto__: null,
+            cancelled: true,
+            cancels: objectFreeze([cancel]),
+            result: undefined,
+            errors: EMPTY_FROZEN_LIST,
+          }) as unknown as EmitResult<Result>;
+        } catch (error) {
+          const cancel = objectFreeze({ __proto__: null, by: "core", reason: errorMessage(error) });
+          return objectFreeze({
+            __proto__: null,
+            cancelled: true,
+            cancels: objectFreeze([cancel]),
+            result: undefined,
+            errors: EMPTY_FROZEN_LIST,
+          }) as unknown as EmitResult<Result>;
+        }
+      }
+
       let hasEdit = false;
       let hasCheck = false;
+      let hasPre = false;
+      let hasEnd = false;
       for (let i = 0; i < hookCount; i++) {
-        if (hooks[i].edit) hasEdit = true;
-        if (hooks[i].check) hasCheck = true;
+        const h = hooks[i];
+        if (h.edit) hasEdit = true;
+        if (h.check) hasCheck = true;
+        if (h.pre) hasPre = true;
+        if (h.end) hasEnd = true;
       }
       const hasSchema = schemaValidator !== undefined;
       const useQ15 = hasEdit || hasCheck || hasSchema;
@@ -392,7 +482,7 @@ export function createEventBus(options?: EventBusOptions) {
 
         const approvedData = (cancels.length === 0 ? candidateData : originalSnapshot) as Data;
         envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data: approvedData }) as EventEnvelope<Data, ScopeRef>;
-        if (cancels.length === 0) {
+        if (cancels.length === 0 && (hasCheck || hasPre)) {
           const checkJobs: Promise<void>[] = [];
           for (let i = 0; i < hookCount; i++) {
             const fn = hooks[i].check ?? hooks[i].pre;
@@ -400,16 +490,23 @@ export function createEventBus(options?: EventBusOptions) {
           }
           await finishStage(checkJobs, cancels);
         } else {
-          await finishStage([], cancels);
+          if (cancels.length > 1) {
+            reflectApply(arraySort, cancels, [(a: EventCancel, b: EventCancel) => a.by < b.by ? -1 : a.by > b.by ? 1 : 0]);
+          }
+          objectFreeze(cancels);
         }
       } else {
         envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter: principal, data }) as EventEnvelope<Data, ScopeRef>;
-        const preJobs: Promise<void>[] = [];
-        for (let i = 0; i < hookCount; i++) {
-          const fn = hooks[i].pre;
-          if (fn) append(preJobs, runCheckWithTimeout(hooks[i], fn, envelope, cancels, checkTimeoutMs));
+        if (hasPre) {
+          const preJobs: Promise<void>[] = [];
+          for (let i = 0; i < hookCount; i++) {
+            const fn = hooks[i].pre;
+            if (fn) append(preJobs, runCheckWithTimeout(hooks[i], fn, envelope, cancels, checkTimeoutMs));
+          }
+          await finishStage(preJobs, cancels);
+        } else {
+          objectFreeze(cancels);
         }
-        await finishStage(preJobs, cancels);
       }
 
       const cancelled = cancels.length > 0;
@@ -427,13 +524,17 @@ export function createEventBus(options?: EventBusOptions) {
         }
       }
 
-      const endInfo: EventEnd = objectFreeze({ __proto__: null, envelope, cancelled, cancels, ...runInfo });
-      const errors: EventHookError[] = [];
-      const endJobs: Promise<void>[] = [];
-      for (let i = 0; i < hookCount; i++) {
-        if (hooks[i].end) append(endJobs, runEnd(hooks[i], endInfo, errors));
+      let errors: readonly EventHookError[] = EMPTY_FROZEN_LIST;
+      if (hasEnd) {
+        const endInfo: EventEnd = objectFreeze({ __proto__: null, envelope, cancelled, cancels, ...runInfo });
+        const endErrors: EventHookError[] = [];
+        const endJobs: Promise<void>[] = [];
+        for (let i = 0; i < hookCount; i++) {
+          if (hooks[i].end) append(endJobs, runEnd(hooks[i], endInfo, endErrors));
+        }
+        await finishStage(endJobs, endErrors);
+        errors = endErrors;
       }
-      await finishStage(endJobs, errors);
       if (runFailure) throw runFailure.error;
       return objectFreeze({ __proto__: null, cancelled, cancels, result, errors });
     };
@@ -444,7 +545,7 @@ export function createEventBus(options?: EventBusOptions) {
         for (let i = 0; i < hooks.length; i++) {
           const hook = hooks[i];
           const registered = entries[hook.key] ??= [];
-          append(registered, { ...hook, by: principal });
+          append(registered, { ...hook, by: principal, onFailure });
         }
         if (eventSchemas) {
           for (let i = 0; i < eventSchemas.length; i++) {
