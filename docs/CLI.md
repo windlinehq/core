@@ -8,8 +8,8 @@ user's `.windline` home directory. Tests can call `runCli` with an explicit
 home.
 
 The CLI requires an existing home except when controlling or removing an
-installed service. It rejects links at `config.toml` and `plugins/` when it
-uses those paths. The `home`, `config path`, `config show`,
+installed service or reading its logs. It rejects links at `config.toml` and
+`plugins/` when it uses those paths. The `home`, `config path`, `config show`,
 `config validate`, `plugin list`, and `schema` commands are read-only.
 
 | Command | Output |
@@ -21,6 +21,7 @@ uses those paths. The `home`, `config path`, `config show`,
 | `windline runtime restart` | Stops the current runtime, if any, then starts a new one in this terminal. |
 | `windline service install` | Registers a per-user background service and starts it immediately. |
 | `windline service start`, `stop`, `restart` | Controls the installed service through the platform's service manager. |
+| `windline service logs [--watch]` | Shows the latest 100 service journal entries on Linux. Add `--watch` to follow new entries. |
 | `windline service uninstall` | Stops the service and removes its registration. |
 | `windline user create <id>` | Creates a Core user without a login method. |
 | `windline user list` | Prints one user ID per line, sorted by ID. |
@@ -203,8 +204,12 @@ hooks. Only one CLI runtime can own a home at a time. A second start fails
 and stopping an idle home succeeds. `windline runtime start --home <dir>`
 can pin the home explicitly, as the Windows task does.
 
-Plugin diagnostics go to stderr in the foreground. On Linux, follow the
-installed user service with `journalctl --user -u windline.service -f`.
+Plugin diagnostics go to stderr in the foreground. On Linux, run
+`windline service logs` to read the latest 100 entries for the current user's
+`windline.service` with `journalctl`. This works even when the service is stopped.
+Use `windline service logs --watch` to keep following new entries. Press Ctrl+C
+to stop watching without stopping Windline.
+
 Look for `plugin <name>:` to identify the source. For a failed turn, search
 for the same `run=<uuid>` in Agent and inference logs. The provider reports
 the error category, retryability and elapsed milliseconds. A recovery
