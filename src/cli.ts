@@ -12,7 +12,7 @@ import { installPlugin } from "./plugin-install";
 import { installArgs, installHelp, InstallCancelled, InstallUsageError } from "./plugin-install-args";
 import { formatGitProgress } from "./git-progress";
 import { runtimeCommand } from "./runtime";
-import { serviceCommand } from "./service";
+import { serviceCommand, serviceLogs } from "./service";
 import { validateJsonSchema } from "./schema";
 import { withProgress } from "./spinner";
 import { updateRepositories } from "./update";
@@ -24,6 +24,7 @@ const usage = `Usage
   windline update
   windline runtime [start|stop|restart]
   windline service <install|uninstall|start|stop|restart>
+  windline service logs [--watch]
   windline user create <id>
   windline user list
   windline user info <id>
@@ -137,8 +138,9 @@ export async function runCli(
   const runtimeHome = command === "runtime" && second === "start" && third === "--home" && count === 4 && key !== "";
   const runtime = command === "runtime" && (count === 1 || (lifecycle && count === 2) || runtimeHome);
   const service = command === "service" && count === 2 && (lifecycle || second === "install" || second === "uninstall");
+  const logs = command === "service" && second === "logs" && (count === 2 || (count === 3 && third === "--watch"));
   const admin = parseAdminCommand(args);
-  const valid = admin || update || runtime || service || validate || edit || install || pluginRun || pluginCommand ||
+  const valid = admin || update || runtime || service || logs || validate || edit || install || pluginRun || pluginCommand ||
     (command === "home" && count === 1) ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
@@ -151,6 +153,7 @@ export async function runCli(
   }
 
   try {
+    if (logs) return await serviceLogs(third === "--watch", io);
     const request = install ? await installArgs(args.slice(2), options?.interactive ?? false) : undefined;
     if (install && !request) {
       io.out(installHelp);
@@ -278,7 +281,7 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = errorMessage(error);
-    const sanitize = admin || install || edit || pluginRun || pluginCommand || update || runtime || service;
+    const sanitize = admin || install || edit || pluginRun || pluginCommand || update || runtime || service || logs;
     const displayMessage = sanitize ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
     if (error instanceof InstallUsageError) {

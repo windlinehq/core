@@ -18,6 +18,7 @@ const usage = [
   "  windline update",
   "  windline runtime [start|stop|restart]",
   "  windline service <install|uninstall|start|stop|restart>",
+  "  windline service logs [--watch]",
   "  windline user create <id>",
   "  windline user list",
   "  windline user info <id>",

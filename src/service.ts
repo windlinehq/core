@@ -1,8 +1,12 @@
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+import { terminalLine } from "./errors";
 
 export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "restart";
+const unit = "windline.service";
 const marker = "Managed by the Windline CLI";
 const cli = join(import.meta.dir, "../bin/windline.ts");
 const command = [process.execPath, cli, "runtime", "start"];
@@ -37,8 +41,43 @@ function prepareFile(action: ServiceAction, path: string, header: string, defini
   return true;
 }
 
+export async function serviceLogs(
+  watch: boolean,
+  io: { out(line: string): void; err(line: string): void },
+  platform = process.platform,
+): Promise<number> {
+  if (platform !== "linux") throw new Error("Service logs are available on Linux with the systemd user journal.");
+  const journalctl = Bun.which("journalctl");
+  if (!journalctl) throw new Error("Cannot read service logs. Install journalctl or add it to PATH.");
+
+  const args = [journalctl, "--user", "-u", unit, "--no-pager", "-n", "100"];
+  if (watch) args.push("--follow");
+  const child = Bun.spawn(args, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  let stopped: number | undefined;
+  const interrupt = () => { stopped = 130; child.kill("SIGINT"); };
+  const terminate = () => { stopped = 143; child.kill("SIGTERM"); };
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
+  try {
+    const [code] = await Promise.all([
+      child.exited,
+      relay(child.stdout, line => io.out(line)),
+      relay(child.stderr, line => io.err(line)),
+    ]);
+    return stopped ?? (code === 0 ? 0 : 1);
+  } finally {
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", terminate);
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
+}
+
+async function relay(stream: ReadableStream<Uint8Array>, write: (line: string) => void) {
+  const lines = createInterface({ input: Readable.from(stream), crlfDelay: Infinity });
+  for await (const line of lines) write(terminalLine(line));
+}
+
 function systemd(action: ServiceAction, home: string) {
-  const unit = "windline.service";
   const xdg = process.env.XDG_CONFIG_HOME;
   const config = xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".config");
   const path = join(config, "systemd", "user", unit);

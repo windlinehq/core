@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { serviceLogs } from "../src/service";
 import { withTempHome } from "./plugin-fixtures";
 
 const cli = join(import.meta.dir, "../bin/windline.ts");
@@ -30,7 +31,7 @@ ${script}
     expect(result.exitCode, result.stderr.toString()).toBe(code);
     return result.stderr.toString();
   }
-  return { home, tool, invoke, calls: () => readFileSync(calls, "utf8") };
+  return { home, env, tool, invoke, calls: () => readFileSync(calls, "utf8") };
 }
 
 test.skipIf(process.platform !== "linux")("service manages a systemd user unit and preserves unmanaged files", async () => {
@@ -105,4 +106,57 @@ test.skipIf(process.platform === "win32")("Windows creates and controls a sign-i
     expect(calls().match(/\/end \/tn Windline-S-1-5-21-123/g)).toHaveLength(3);
     expect(calls()).toContain("/delete /tn Windline-S-1-5-21-123 /f");
   });
+});
+
+test.skipIf(process.platform !== "linux")("service logs reads recent entries without a working home and reports journal errors", async () => {
+  await withTempHome(async root => {
+    const { env, tool, calls } = fixture(root, "linux");
+    env.WINDLINE_HOME = join(root, "missing");
+    const args = [process.execPath, cli, "service", "logs"];
+    tool("journalctl", "printf 'ready\\nplugin example: failed\\033[2J\\n'");
+    const result = Bun.spawnSync(args, { env });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toBe("ready\nplugin example: failed\\u{1b}[2J\n");
+    expect(result.stderr.toString()).toBe("");
+    expect(calls().trim()).toBe("journalctl --user -u windline.service --no-pager -n 100");
+
+    tool("journalctl", "echo 'journal unavailable' >&2; exit 1");
+    const failed = Bun.spawnSync(args, { env });
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stderr.toString()).toBe("journal unavailable\n");
+    expect(failed.stdout.toString()).toBe("");
+
+    const missing = Bun.spawnSync(args, { env: { ...env, PATH: env.WINDLINE_HOME } });
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr.toString()).toContain("journalctl");
+    expect(existsSync(env.WINDLINE_HOME)).toBe(false);
+  });
+});
+
+test.skipIf(process.platform !== "linux")("service logs --watch streams before exit and stops journalctl on Ctrl+C", async () => {
+  await withTempHome(async root => {
+    const { env, tool, calls } = fixture(root, "linux");
+    tool("journalctl", 'echo "watching $$"; exec sleep 10');
+    const child = Bun.spawn([process.execPath, cli, "service", "logs", "--watch"], {
+      env, stdout: "pipe", stderr: "pipe",
+    });
+    try {
+      const { value } = await child.stdout.getReader().read();
+      const line = new TextDecoder().decode(value);
+      expect(line).toMatch(/^watching \d+\n$/);
+      expect(child.exitCode).toBeNull();
+      expect(calls().trim()).toBe("journalctl --user -u windline.service --no-pager -n 100 --follow");
+      child.kill("SIGINT");
+      expect(await child.exited).toBe(130);
+      expect(() => process.kill(Number(line.split(" ")[1]), 0)).toThrow();
+      expect(await new Response(child.stderr).text()).toBe("");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+      await child.exited;
+    }
+  });
+});
+
+test("service logs explains the systemd requirement on other platforms", async () => {
+  await expect(serviceLogs(false, { out() {}, err() {} }, "darwin")).rejects.toThrow("systemd");
 });
