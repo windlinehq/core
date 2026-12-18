@@ -33,6 +33,8 @@ import type {
   ValueSpec,
   SecretSelector,
   ToolResult,
+  ToolSpec,
+  ToolSpecInput,
   UpdateSessionPatch,
   ToolsScopeProvider,
   TriggersScopeProvider,
@@ -109,6 +111,14 @@ const _invalidEffort: ReasoningEffort = "med";
 
 const _projectMove: UpdateSessionPatch = { projectId: "project_2" };
 
+const _toolInput: ToolSpecInput = {
+  name: "export", description: "Export a calendar", inputSchema: { type: "object" },
+};
+const _deferredInput: ToolSpecInput = { ..._toolInput, deferred: true };
+const _deferredSpec: ToolSpec = { ..._deferredInput, provider: "calendar" };
+// @ts-expect-error deferral is a boolean hint
+const _invalidDeferral: ToolSpec = { ..._deferredSpec, deferred: "true" };
+
 // Compile-time check: SecretSelector enforces id vs name mutual exclusivity.
 const _byId: SecretSelector = { id: "sec_1" };
 const _byName: SecretSelector = { name: "api-key", scope: { kind: "plugin", plugin: "p" } };
@@ -178,8 +188,8 @@ test("type-level contract assertions compile cleanly", () => {
   };
 
   const toolsProvider: ToolsScopeProvider = {
-    listTools: async () => [],
-    getTool: async () => null,
+    listTools: async () => [_deferredSpec],
+    getTool: async (_call, name) => name === _deferredSpec.name ? _deferredSpec : null,
     invokeTool: async () => result,
     cancelToolRun: async () => false,
     getToolRun: async () => null,

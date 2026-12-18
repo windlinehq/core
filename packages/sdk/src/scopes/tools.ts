@@ -18,6 +18,12 @@ export interface ToolSpec {
   description: string;
   inputSchema: JsonSchema;
   outputSchema?: JsonSchema;
+  /**
+   * Suggest showing the model this tool's schema only when needed.
+   * Agents may ignore the hint. Omitted means false. Discovery, invocation
+   * and permission checks are unchanged.
+   */
+  deferred?: boolean;
   permission?: string;
   idempotency?: ToolIdempotency;
   timeoutMs?: number;

@@ -90,6 +90,17 @@ export default {
 } satisfies PluginDefinition;
 ```
 
+### Deferring a tool schema
+
+Set `deferred: true` on a `ToolSpec` or a dynamically registered `ToolSpecInput`
+to suggest that an agent show the model the schema on demand. For example,
+a calendar provider could suggest deferring `calendar.export` and leave
+`calendar.list` at the default (`false`).
+
+Return the full spec from `listTools` and `getTool` in either case. Each agent
+chooses when to include the schema and can ignore the hint. The same
+permissions and approvals apply whenever the tool runs.
+
 ### Building permission nodes and editable field lists
 
 ```ts
