@@ -885,12 +885,19 @@ export function createSettingsProvider(context: PluginContext, options: Settings
             actionResult = await options.action(actionId);
             actionFinished = true;
           } catch {
+            // The callback may have changed a secret before it failed. Without an
+            // acknowledgement, conservatively prevent stale secret drafts from saving.
+            await syncAllSessions("all");
+            shouldEmit = true;
             return failure("OUTCOME_UNKNOWN", "The action did not report whether it completed.");
           }
           let changedSecretIds: ReadonlySet<string> | undefined;
           try {
             changedSecretIds = actionChangedSecretIds(actionResult);
           } catch {
+            // The action completed, but its secret-change acknowledgement is unusable.
+            await syncAllSessions("all");
+            shouldEmit = true;
             return failure("OUTCOME_UNKNOWN", "The action completed without a valid change acknowledgement.");
           }
           await syncAllSessions(changedSecretIds);

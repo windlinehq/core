@@ -568,6 +568,164 @@ test("secret replacements conflict after an empty update even when committed pre
   }
 });
 
+test("actions acknowledge changed secret IDs and conflict matching drafts without exposing bytes", async () => {
+  let committedSecret = "original-secret";
+  const { context, events } = setupContext();
+  const provider = createSettingsProvider(context, {
+    title: "Credential actions",
+    items: () => [
+      {
+        kind: "input",
+        id: "api-key",
+        label: "API key",
+        mode: "configured",
+        type: "secret",
+        isSet: committedSecret.length > 0,
+      },
+      { kind: "action", id: "rotate", label: "Rotate API key" },
+    ],
+    commit(patch) {
+      committedSecret = String(patch["api-key"] ?? "");
+    },
+    action(id) {
+      expect(id).toBe("rotate");
+      committedSecret = "rotated-secret-bytes";
+      return { changedSecretIds: ["api-key"] };
+    },
+  });
+  try {
+    const editor = await provider.scope.open(call, access);
+    const actionOwner = await provider.scope.open(call, access);
+    expect(editor.ok && actionOwner.ok).toBe(true);
+    if (!editor.ok || !actionOwner.ok) return;
+
+    const staged = await provider.scope.change(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+      revision: editor.snapshot.revision,
+      inputId: "api-key",
+      mode: "configured",
+      op: "set",
+      value: "pending-secret-bytes",
+    });
+    expect(staged.ok).toBe(true);
+    if (!staged.ok) return;
+
+    const rotated = await provider.scope.action(call, {
+      ...access,
+      sessionId: actionOwner.snapshot.sessionId,
+      revision: actionOwner.snapshot.revision,
+      actionId: "rotate",
+    });
+    expect(rotated.ok).toBe(true);
+    if (!rotated.ok) return;
+    expect(JSON.stringify(rotated)).not.toContain("rotated-secret-bytes");
+    expect(JSON.stringify(rotated)).not.toContain("pending-secret-bytes");
+    expect(events.at(-1)).toMatchObject({ data: {} });
+
+    const refreshed = await provider.scope.refresh(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+    });
+    expect(refreshed.ok).toBe(true);
+    if (!refreshed.ok) return;
+    expect(refreshed.snapshot.conflicts).toEqual(["api-key"]);
+    expect(refreshed.snapshot.items[0]).toMatchObject({ type: "secret", isSet: true, pending: "replace" });
+    expect(JSON.stringify(refreshed.snapshot)).not.toContain("rotated-secret-bytes");
+
+    const blocked = await provider.scope.save(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+      revision: refreshed.snapshot.revision,
+    });
+    expect(blocked).toMatchObject({ ok: false, code: "CONFLICT" });
+
+    const acknowledged = await provider.scope.change(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+      revision: refreshed.snapshot.revision,
+      inputId: "api-key",
+      mode: "configured",
+      op: "set",
+      value: "pending-secret-bytes",
+    });
+    expect(acknowledged.ok).toBe(true);
+    if (!acknowledged.ok) return;
+    const saved = await provider.scope.save(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+      revision: acknowledged.snapshot.revision,
+    });
+    expect(saved.ok).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain("pending-secret-bytes");
+  } finally {
+    provider.dispose();
+  }
+});
+
+test.each(["callback throws", "acknowledgement is invalid"] as const)(
+"unknown action outcomes (%s) conflict dirty secrets before another session can save them", async (failureMode) => {
+  let committedSecret = "original-secret";
+  const { context, events } = setupContext();
+  const provider = createSettingsProvider(context, {
+    title: "Unknown credential action",
+    items: () => [
+      { kind: "input", id: "api-key", label: "API key", mode: "configured", type: "secret", isSet: committedSecret.length > 0 },
+      { kind: "action", id: "rotate", label: "Rotate API key" },
+    ],
+    commit() {},
+    action() {
+      committedSecret = "rotated-secret-bytes";
+      if (failureMode === "callback throws") throw new Error("connection closed after the rotation request");
+      return { changedSecretIds: "api-key" } as unknown as { changedSecretIds: readonly string[] };
+    },
+  });
+  try {
+    const editor = await provider.scope.open(call, access);
+    const actionOwner = await provider.scope.open(call, access);
+    expect(editor.ok && actionOwner.ok).toBe(true);
+    if (!editor.ok || !actionOwner.ok) return;
+    const staged = await provider.scope.change(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+      revision: editor.snapshot.revision,
+      inputId: "api-key",
+      mode: "configured",
+      op: "set",
+      value: "pending-secret-bytes",
+    });
+    expect(staged.ok).toBe(true);
+    if (!staged.ok) return;
+
+    const outcome = await provider.scope.action(call, {
+      ...access,
+      sessionId: actionOwner.snapshot.sessionId,
+      revision: actionOwner.snapshot.revision,
+      actionId: "rotate",
+    });
+    expect(outcome).toMatchObject({ ok: false, code: "OUTCOME_UNKNOWN" });
+    expect(events.at(-1)).toMatchObject({ data: {} });
+    expect(JSON.stringify(events)).not.toContain("rotated-secret-bytes");
+
+    const refreshed = await provider.scope.refresh(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+    });
+    expect(refreshed.ok).toBe(true);
+    if (!refreshed.ok) return;
+    expect(refreshed.snapshot.conflicts).toEqual(["api-key"]);
+    expect(JSON.stringify(refreshed.snapshot)).not.toContain("rotated-secret-bytes");
+    const blocked = await provider.scope.save(call, {
+      ...access,
+      sessionId: editor.snapshot.sessionId,
+      revision: refreshed.snapshot.revision,
+    });
+    expect(blocked).toMatchObject({ ok: false, code: "CONFLICT" });
+  } finally {
+    provider.dispose();
+  }
+});
+
 test("unrelated live commits do not conflict with a staged secret", async () => {
   let committed = { secretSet: false, enabled: true };
   const { context } = setupContext();

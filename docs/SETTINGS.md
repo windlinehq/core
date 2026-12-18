@@ -56,6 +56,10 @@ whether its bytes changed. The action result is consumed internally and is
 never included in snapshots, events, or hook results. Return only input IDs,
 never secret values.
 
+If an action outcome is unknown or its acknowledgement is invalid, the helper
+conservatively conflicts every dirty secret draft across open sessions and
+emits a refresh hint. It cannot know which credential may have changed.
+
 ## Public types
 
 `@windline/sdk` exports `SettingsScope` for consumers and
