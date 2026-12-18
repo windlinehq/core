@@ -12,6 +12,33 @@ installed service or reading its logs. It rejects links at `config.toml` and
 `plugins/` when it uses those paths. The `home`, `config path`, `config show`,
 `config validate`, `plugin list`, and `schema` commands are read-only.
 
+## Finding a command
+
+Run `windline` with no arguments in a terminal. Use the arrow keys and Enter
+to choose a command and action. **Back to commands** returns to the main
+menu. **Exit** closes it. Ctrl+C cancels a prompt with status 130.
+
+You can start partway through a command. For example, `windline group`
+opens the group menu, `windline group add` asks for a group and user, and
+`windline group add editors` asks only for a user. Type to filter long
+lists. For permission edits, enter one or more nodes separated by spaces.
+For `config set`, enter a TOML value such as `true` or `"text"` without
+shell escaping. The prompt masks the value and prints the saved key.
+
+Commands that already work without extra arguments keep their defaults.
+For example, `windline runtime` starts the runtime and `windline config show`
+prints the whole file. Guided account and group deletion, sign-out, principal
+detachment, config removal, service removal and updates ask for confirmation.
+Complete commands run directly. Redirecting stdin or stdout disables prompts.
+
+Use `windline --help` or `windline -h` for an overview. Run
+`windline help permission` or `windline permission --help` for one group,
+and `windline permission grant --help` for a single action. Flags after
+a plugin name go to the plugin. Redirected top-level help keeps the full
+command reference.
+
+## Commands
+
 | Command | Output |
 | --- | --- |
 | `windline home` | Resolved home path. |
@@ -237,7 +264,7 @@ configuration and data.
 `config set` and `config unset` take bare TOML keys (ASCII letters, digits,
 underscores, and hyphens). A plugin's top-level table header can use bare or
 quoted syntax. Pass the value as a single argument in TOML syntax, for example
-`true`, `'[1, 2]'`, or `'"text"'` in a shell. Successful edits print nothing.
+`true`, `'[1, 2]'`, or `'"text"'` in a shell. Fully specified edits print nothing.
 
 Replacing a value keeps the line's spacing around `=` and its trailing comment.
 Unsetting removes the line, including any comment on it. New keys go immediately
@@ -342,7 +369,8 @@ progress.
 
 When both output streams are TTYs, `TERM` is not `dumb`, and `NO_COLOR` is
 unset or empty, the CLI styles usage, plugin list statuses, install success,
-validation success, and errors. Otherwise, output stays plain. `home`,
+validation success, account changes, permission checks, warnings and errors.
+Otherwise, output stays plain. `home`,
 `config path`, `config show`, `config show <plugin>`, and both `schema`
 commands never receive styling. `config show` preserves the file text exactly;
 the named config and schema commands print JSON as plain text.

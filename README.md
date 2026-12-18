@@ -35,6 +35,13 @@ a clean Core checkout with a fast-forward pull. See [the install guide](docs/INS
 for PATH setup, Windows symlink details, and the optional `--stash` / `-Stash`
 switch for saving local changes before an update.
 
+## Explore the CLI
+
+Run `windline` in a terminal to browse commands, or jump into a menu with
+`windline plugin`, `windline config` or `windline user`. Windline prompts for
+missing arguments. Try `windline permission check` to pick a user and enter
+a permission node. Use `windline <command> --help` to see the syntax.
+
 ## Run and update
 
 Run `windline runtime` in the foreground, or use `windline service install`

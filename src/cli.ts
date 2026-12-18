@@ -1,6 +1,8 @@
 import { lstat, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parseAdminCommand } from "./admin-cli";
+import { commandHelp, commands, helpTopic } from "./cli-help";
+import { completeCommand, PromptCancelled, type Prompts } from "./cli-prompts";
 import { configSlice, findConfigSlice, readConfig } from "./config";
 import { editConfig } from "./config-edit";
 import { startCore } from "./core";
@@ -114,15 +116,45 @@ async function checkHome(home: string) {
 export async function runCli(
   args: string[],
   io: { out(line: string): void; err(line: string): void },
-  options?: { home?: string; interactive?: boolean; stallMs?: number; spinnerDelayMs?: number; ui?: Ui },
+  options?: {
+    home?: string;
+    interactive?: boolean;
+    prompts?: Prompts;
+    onCommand?(args: readonly string[]): void;
+    stallMs?: number;
+    spinnerDelayMs?: number;
+    ui?: Ui;
+  },
 ): Promise<number> {
   const ui = options?.ui ?? createUi();
+  const topic = helpTopic(args);
+  if (topic) {
+    const help = !topic.length && !options?.interactive ? styledUsage(ui) : commandHelp(ui, topic);
+    if (help) {
+      io.out(help);
+      return 0;
+    }
+    io.err(ui.pc.red("Unknown help topic. Try windline --help."));
+    return 2;
+  }
+  const supplied = args.length;
+  if (options?.interactive) {
+    try {
+      const completed = await completeCommand(args, resolveHome(options), options.prompts);
+      if (!completed) return 0;
+      args = completed;
+    } catch (error) {
+      if (error instanceof PromptCancelled) {
+        io.err(ui.pc.dim(error.message));
+        return 130;
+      }
+      io.err(ui.pc.red(terminalLine(errorMessage(error))));
+      return 1;
+    }
+  }
+  options?.onCommand?.(args);
   const [command, second, third, key, value] = args;
   const count = args.length;
-  if (command === "--help" && count === 1) {
-    io.out(styledUsage(ui));
-    return 0;
-  }
 
   const validate = command === "config" && second === "validate" && count === 2;
   const edit = command === "config" && (
@@ -147,8 +179,16 @@ export async function runCli(
     pluginList ||
     (command === "schema" && (count === 1 || count === 2));
   if (!valid) {
-    const message = styledUsage(ui);
-    io.err(ui.color ? ui.pc.red(message) : message);
+    if (options?.interactive) {
+      const known = commands.find(c => c.name === command);
+      const action = known?.actions?.find(a => a.name === second);
+      const message = !known ? `Unknown command "${command}".`
+        : known.actions && !action ? `Unknown ${command} action "${second}".` : "Check the arguments for this command.";
+      io.err(ui.pc.red(terminalLine(message)));
+      io.err(commandHelp(ui, args.slice(0, action ? 2 : known ? 1 : 0))!);
+    } else {
+      io.err(ui.pc.red(styledUsage(ui)));
+    }
     return 2;
   }
 
@@ -166,7 +206,16 @@ export async function runCli(
     if (admin) {
       const store = openPermissionsStore(home);
       try {
-        return admin(store, line => io.out(line), line => io.err(line)) ?? 0;
+        let printed = false;
+        const code = admin(store, line => {
+          printed = true;
+          if (!options?.interactive || second === "info" || second === "list" || second === "resolve") io.out(line);
+          else io.out(line === "denied" ? ui.pc.red(line) : ui.pc.green(line));
+        }, line => io.err(options?.interactive ? ui.pc.yellow(line) : line));
+        if (options?.interactive && !printed && command === "group" && second === "list") {
+          io.out("No groups yet. Try " + ui.pc.cyan("windline group create") + ".");
+        }
+        return code ?? 0;
       } finally {
         store.close();
       }
@@ -194,6 +243,7 @@ export async function runCli(
       }
       if (edit) {
         editConfig(path, third, key, value);
+        if (count > supplied) io.out(ui.pc.green(`${value === undefined ? "Removed" : "Saved"} ${third}.${key}.`));
         return 0;
       }
       if (!(await lstat(path)).isFile()) throw new Error("Expected config.toml to be a regular file.");
@@ -254,6 +304,7 @@ export async function runCli(
     }
     const folders = await listPluginFolders(home);
     if (command === "plugin") {
+      if (options?.interactive && !folders.length) io.out("No plugins installed. Try " + ui.pc.cyan("windline plugin install") + ".");
       for (const folder of folders) {
         let status = "ok";
         try {
