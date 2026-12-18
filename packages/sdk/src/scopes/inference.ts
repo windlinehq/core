@@ -285,7 +285,11 @@ export interface InferenceRunRequest {
 
 export interface InferenceRunOptions {
   tools?: InferenceToolBridge;
-  /** Ask the caller to approve one native operation. Only an explicit true grants consent. */
+  /**
+   * Ask the caller to approve one native operation. Only an explicit true grants consent.
+   * Set metadata.nativeTool to the stable, provider-local operation name for Agent's
+   * exact-match Auto rules. Never use model-supplied text as that name.
+   */
   requestApproval?: (
     request: { prompt: string; toolCallId?: string; metadata?: Record<string, unknown> },
     signal?: AbortSignal,

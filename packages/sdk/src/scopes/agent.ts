@@ -34,6 +34,9 @@ export interface Project {
   updatedAt: string;
 }
 
+/** How Agent answers tool approval requests. Ordinary questions always go to the user. */
+export type ApprovalMode = "manual" | "auto" | "bypass" | "restricted";
+
 export type SessionStatus = "active" | "archived";
 
 export interface SessionForkRef {
@@ -42,6 +45,8 @@ export interface SessionForkRef {
 }
 
 export interface Session {
+  /** Defaults to manual. Only the owner can change this on an idle session. */
+  approvalMode?: ApprovalMode;
   id: SessionId;
   projectId: ProjectId;
   title?: string;
@@ -277,6 +282,8 @@ export type UpdateProjectPatch = Partial<
 >;
 
 export interface CreateSessionInput {
+  /** Defaults to manual. Only the owner can change this on an idle session. */
+  approvalMode?: ApprovalMode;
   projectId: ProjectId;
   title?: string;
   model?: ModelRef;
@@ -301,6 +308,10 @@ export interface ListSessionsResult {
 }
 
 export interface UpdateSessionPatch {
+  /** Move an idle session under another session, or detach it with null. */
+  parentSessionId?: SessionId | null;
+  /** Defaults to manual. Only the owner can change this on an idle session. */
+  approvalMode?: ApprovalMode;
   projectId?: ProjectId;
   title?: string;
   status?: SessionStatus;
@@ -321,6 +332,7 @@ export interface RewindSessionResult {
 
 export interface GetSessionMessagesOptions {
   afterSeq?: number;
+  beforeSeq?: number;
   limit?: number;
   includeReverted?: boolean;
   delegation: DelegationProof;

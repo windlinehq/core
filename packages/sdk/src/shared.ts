@@ -67,6 +67,8 @@ export interface TokenUsage {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   contextTokens?: number;
+  /** Effective capacity reported for this turn, in tokens. */
+  contextWindow?: number;
 }
 
 /** Whether a tool call was mediated through Windline or executed natively by an inference harness. */
