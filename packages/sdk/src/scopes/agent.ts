@@ -47,7 +47,7 @@ export interface SessionForkRef {
 }
 
 export interface Session {
-  /** Defaults to manual. Only the owner can change this on an idle session. */
+  /** Saved when the session is created. Treat a missing mode as manual. */
   approvalMode?: ApprovalMode;
   id: SessionId;
   projectId: ProjectId;
@@ -302,7 +302,7 @@ export type UpdateProjectPatch = Partial<
 };
 
 export interface CreateSessionInput {
-  /** Defaults to manual. Only the owner can change this on an idle session. */
+  /** Overrides the Agent default. Undelegated child sessions cannot enable auto or bypass. */
   approvalMode?: ApprovalMode;
   projectId: ProjectId;
   title?: string;
@@ -325,12 +325,14 @@ export interface ListSessionsFilter {
 export interface ListSessionsResult {
   sessions: Session[];
   nextCursor?: string;
+  /** Initial mode for new owner-created sessions. Older providers default to manual. */
+  defaultApprovalMode?: ApprovalMode;
 }
 
 export interface UpdateSessionPatch {
   /** Move an idle session under another session, or detach it with null. */
   parentSessionId?: SessionId | null;
-  /** Defaults to manual. Only the owner can change this on an idle session. */
+  /** Only the owner can change this on an idle session. Omit to keep the saved mode. */
   approvalMode?: ApprovalMode;
   projectId?: ProjectId;
   title?: string;
