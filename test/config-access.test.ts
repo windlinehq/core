@@ -131,6 +131,30 @@ test("a synchronous description failure cannot expose private config to a client
   });
 });
 
+test("client discovery keeps token budgets and secret references but omits private fields and empty pages", async () => {
+  await withTempHome(async home => {
+    const visible = { "x-windline": { editable: true } };
+    const plugin = await writePlugin(home, "demo", { config: { type: "object", properties: {
+      bytesPerToken: { type: "number", ...visible },
+      handoffTokenCap: { type: "integer", ...visible },
+      apiKeySecret: { type: "string", pattern: "^secret:", ...visible },
+      providerApiKey: { type: "string", ...visible },
+      accessToken: { type: "string", ...visible },
+    } } }, source);
+    await writePlugin(home, "private", { config: { type: "object", properties: { host: { type: "string" } } } });
+    const core = await startCore({ home });
+    try {
+      const api: ConfigHandle = (await loadPlugin(plugin)).config;
+      const token = core.getRootCliToken();
+      expect(await api.list(token)).toEqual(["demo"]);
+      const description = await api.describe(token, "demo");
+      expect(Object.keys(description.schema.properties ?? {}).sort()).toEqual(["apiKeySecret", "bytesPerToken", "handoffTokenCap"]);
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
 test("a mixed live and restart patch cannot activate an invalid combination", async () => {
   await withTempHome(async home => {
     const plugin = await writePlugin(home, "demo", { config: schema }, source);
