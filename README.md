@@ -52,6 +52,13 @@ load the changes. On Linux, use `windline service logs` for recent entries or
 `windline service logs --watch` to follow them live. See the [CLI guide](docs/CLI.md)
 for service management and stash recovery.
 
+## Configure plugins
+
+SDK 0.3.0 uses one `config.toml` for the CLI, plugins, and Settings UI. Run
+`windline schema <plugin>` to see all supported fields. Fields marked live
+take effect when you save. See [Plugin configuration](docs/CONFIGURATION.md)
+for permissions, dynamic choices and actions, and the upgrade from 0.2.
+
 ## Manage access
 
 Run `windline user list` to find your Core user ID. For example, to let
