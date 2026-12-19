@@ -135,3 +135,74 @@ test("restart-only writes notify open clients while private fields stay out of t
     }
   });
 });
+
+test("a status refresh raised by an action does not immediately stale its returned revision", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", { config: schema }, `
+      export let api;
+      export default {
+        init(ctx) { api = ctx.config; },
+        config: {
+          describe() { return { actions: [{ id: "refresh", title: "Refresh" }] }; },
+          action() { api.invalidate(); },
+        },
+      };
+    `);
+    const core = await startCore({ home });
+    try {
+      const api: ConfigHandle = (await loadPlugin(plugin)).api;
+      const token = core.getRootCliToken();
+      const events: string[] = [];
+      api.onInvalidate(name => { events.push(name); });
+      const { revision } = await api.describe(token, "demo");
+      const refreshed = await api.action(token, "demo", revision, "refresh");
+      const edited = await api.patch(token, "demo", refreshed.revision, { limit: 3 });
+      expect(edited.values.limit).toBe(3);
+      expect(events).toEqual(["demo", "demo"]);
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("a file edit during asynchronous action discovery cancels the stale action", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", { config: schema }, source);
+    const core = await startCore({ home });
+    try {
+      const target = await loadPlugin(plugin);
+      const api: ConfigHandle = target.config;
+      const token = core.getRootCliToken();
+      const { revision } = await api.describe(token, "demo");
+      const gate = target.pause("describe");
+      const action = api.action(token, "demo", revision, "refresh");
+      await gate.entered;
+      await writeFile(join(home, "config.toml"), "[demo]\nlimit = 4\n");
+      gate.resume();
+      await expect(action).rejects.toThrow(/stale/i);
+      expect(target.calls).toBe(0);
+      expect(api.get().limit).toBe(4);
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("file-only extra properties survive a live edit without appearing in the client schema", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", { config: { ...schema, additionalProperties: true } }, source);
+    await writeFile(join(home, "config.toml"), "[demo]\noperator = true\n");
+    const core = await startCore({ home });
+    try {
+      const api: ConfigHandle = (await loadPlugin(plugin)).config;
+      const token = core.getRootCliToken();
+      const description = await api.describe(token, "demo");
+      const updated = await api.patch(token, "demo", description.revision, { limit: 2 });
+      expect(api.get()).toEqual({ operator: true, limit: 2 });
+      expect(updated.values).toEqual({ limit: 2 });
+      expect(JSON.stringify(updated)).not.toContain("operator");
+    } finally {
+      await core.stop();
+    }
+  });
+});
