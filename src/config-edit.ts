@@ -5,14 +5,15 @@ import {
 import type { BigIntStats } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { MAX_CONFIG_BYTES, parseConfig } from "./config";
+import type { ConfigPatch, ConfigRecord, ConfigValue } from "@windline/sdk";
+import { configSlice, MAX_CONFIG_BYTES, parseConfig } from "./config";
 import { errorMessage } from "./errors";
 
 type Table = Record<string, unknown>;
 
-function* statements(text: string, start: number) {
+function* statements(text: string, start: number, inline = false) {
   // Skip strings as units so brackets, comments, and newlines in them stay part of the value.
-  const tokens = /"""(?:\\[\s\S]|"(?!"")|[^"\\])*"{3,5}|'''(?:'(?!'')|[^'])*'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|#[^\r\n]*|[\n[\]{}]/g;
+  const tokens = /"""(?:\\[\s\S]|"(?!"")|[^"\\])*"{3,5}|'''(?:'(?!'')|[^'])*'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|#[^\r\n]*|[,\n[\]{}]/g;
   tokens.lastIndex = start;
   let depth = 0;
   let comment: number | undefined;
@@ -20,9 +21,10 @@ function* statements(text: string, start: number) {
     switch (token[0]) {
       case "[": case "{": depth++; break;
       case "]": case "}": depth--; break;
-      case "#": comment ??= index; break;
+      case "#": if (depth === 0) comment ??= index; break;
+      case ",":
       case "\n": {
-        if (depth !== 0) break;
+        if (depth !== 0 || inline !== (token === ",")) break;
         const end = text[index - 1] === "\r" ? index - 1 : index;
         yield { start, end, next: index + 1, comment };
         start = index + 1;
@@ -170,4 +172,155 @@ export function editConfig(path: string, plugin: string, key: string, value?: st
     throw new Error("Config edit would change other settings.");
   }
   if (!edited.equals(bytes)) writeEdit(path, edited, info);
+}
+
+function quote(value: string): string {
+  return JSON.stringify(value).replaceAll("\x7f", "\\u007f");
+}
+
+function tomlKey(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : quote(key);
+}
+
+// Keep each replacement self-contained so arrays and objects can replace any
+// previous spelling (including nested tables) without changing sibling keys.
+function inlineValue(value: ConfigValue | undefined, depth = 0): string {
+  if (depth > 128) throw new Error("Config value is too deeply nested.");
+  if (typeof value === "string") return quote(value);
+  if (typeof value === "boolean") return String(value);
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (Object.is(value, -0)) return "-0.0";
+    const text = String(value);
+    return !Number.isSafeInteger(value) && /^-?\d+$/.test(text) ? text + ".0" : text;
+  }
+  if (Array.isArray(value)) return "[" + value.map(item => inlineValue(item, depth + 1)).join(", ") + "]";
+  if (value && typeof value === "object") {
+    const fields = Object.entries(value).map(([name, field]) => tomlKey(name) + " = " + inlineValue(field, depth + 1));
+    return "{ " + fields.join(", ") + " }";
+  }
+  throw new Error("Cannot represent this config value in TOML.");
+}
+
+// The whole document has already parsed successfully. Read just the key path
+// from a table header or assignment, letting Bun decode quoted segments.
+function keyPath(code: string) {
+  const parts: string[] = [];
+  const key = /[ \t]*([A-Za-z0-9_-]+|"(?:\\.|[^"\\])*"|'[^']*')[ \t]*([.=\]])[ \t]*/y;
+  const header = /^[ \t]*\[\[?/.exec(code);
+  key.lastIndex = header?.[0].length ?? 0;
+  for (;;) {
+    const match = key.exec(code);
+    if (!match) throw new Error("Unsupported TOML key in config.toml.");
+    const segment = match[1];
+    parts.push(/^['"]/.test(segment) ? (Bun.TOML.parse("k=" + segment) as { k: string }).k : segment);
+    if (match[2] !== ".") return { parts, header: !!header, valueStart: key.lastIndex };
+  }
+}
+
+// Preserve the original spelling and TOML types of unrelated inline fields,
+// including dates, which are strings in the SDK view of a config slice.
+function patchInline(source: string, changes: Map<string, ConfigValue>): string {
+  const body = source.slice(1, -1);
+  const kept: string[] = [];
+  for (const { start, end } of statements(body, 0, true)) {
+    const field = body.slice(start, end);
+    if (field.trim() && !changes.has(keyPath(field).parts[0])) kept.push(field.trim());
+  }
+  for (const [key, value] of changes) {
+    if (value !== null) kept.push(tomlKey(key) + " = " + inlineValue(value));
+  }
+  return "{ " + kept.join(", ") + " }";
+}
+
+function patchText(text: string, plugin: string, changes: Map<string, ConfigValue>): string {
+  const newline = text.match(/\r?\n/)?.[0] ?? "\n";
+  const first = text.startsWith("\uFEFF") ? 1 : 0;
+  const output = [text.slice(0, first)];
+  const pending = new Map(changes);
+  let table: string[] = [];
+  let insertAt: number | undefined;
+  let dotted = false;
+  for (const { start, end, next, comment } of statements(text, first)) {
+    const code = text.slice(start, comment ?? end);
+    const line = text.slice(start, next);
+    if (!code.trim()) {
+      output.push(line);
+      continue;
+    }
+    const { parts, header, valueStart } = keyPath(code);
+    if (header) table = parts;
+    const path = header ? table : [...table, ...parts];
+    if (path[0] !== plugin) {
+      output.push(line);
+      continue;
+    }
+    if (!header && table.length === 0 && path.length === 1) {
+      // An inline plugin table cannot be reopened to add a sibling.
+      const edited = patchInline(code.slice(valueStart).trimEnd(), changes);
+      output.push(code.slice(0, valueStart) + edited + text.slice(start + code.trimEnd().length, next));
+      pending.clear();
+      continue;
+    }
+    if (path.length < 2 || !changes.has(path[1])) {
+      output.push(line);
+    } else if (!header && path.length === 2 && changes.get(path[1]) !== null) {
+      output.push(code.slice(0, valueStart) + inlineValue(changes.get(path[1])) + text.slice(start + code.trimEnd().length, next));
+      pending.delete(path[1]);
+    } else if (comment !== undefined) {
+      // Preserve comments on removed table headers and nested statements.
+      output.push(text.slice(comment, next));
+    }
+    if (table.length <= 1) {
+      dotted = !table.length;
+      insertAt = output.length;
+    }
+  }
+
+  const additions: string[] = [];
+  for (const [key, value] of pending) {
+    if (value !== null) additions.push((dotted ? tomlKey(plugin) + "." : "") + tomlKey(key) + " = " + inlineValue(value));
+  }
+  if (additions.length) {
+    if (insertAt === undefined) additions.unshift("[" + tomlKey(plugin) + "]");
+    const index = insertAt ?? output.length;
+    const separator = index > 1 && !output[index - 1].endsWith("\n") ? newline : "";
+    output.splice(index, 0, separator + additions.join(newline) + newline);
+  }
+  return output.join("");
+}
+
+/** Commit a complete client patch in a single atomic replacement. The caller
+ * validates the candidate against its schema and plugin before calling this. */
+export function patchConfig(path: string, plugin: string, expected: ConfigRecord, patch: ConfigPatch): void {
+  const { bytes, info } = readEditSource(path);
+  const before = parseConfig(bytes) as Table;
+  const current = configSlice(before, plugin);
+  const compare = { skipPrototype: true };
+  if (!isDeepStrictEqual(current, expected, compare)) throw new Error("config.toml changed. Refresh before saving.");
+  if (Object.hasOwn(before, plugin) && Object.getPrototypeOf(before[plugin]) !== Object.prototype) {
+    throw new Error("Config plugin must be a top-level table.");
+  }
+
+  const desired = Object.assign(Object.create(null), current);
+  const changes = new Map<string, ConfigValue>();
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null ? !Object.hasOwn(current, key) : isDeepStrictEqual(current[key], value, compare)) continue;
+    if (value === null) delete desired[key];
+    else desired[key] = value;
+    changes.set(key, value);
+  }
+  if (!changes.size) return;
+
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const edited = Buffer.from(patchText(text, plugin, changes));
+  const after = parseConfig(edited) as Table;
+  if (!isDeepStrictEqual(configSlice(after, plugin), desired, compare)) {
+    throw new Error("Config edit did not produce the requested values.");
+  }
+  delete before[plugin];
+  delete after[plugin];
+  if (!isDeepStrictEqual(before, after) || JSON.stringify(before) !== JSON.stringify(after)) {
+    throw new Error("Config edit would change another plugin.");
+  }
+  writeEdit(path, edited, info);
 }
