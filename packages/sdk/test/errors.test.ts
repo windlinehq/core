@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  ConfigValidationError,
   CONTEXT_ERROR_CODES,
   ContextBudgetError,
   INFERENCE_ERROR_CODES,
@@ -7,9 +8,18 @@ import {
   SecretError,
   TOOL_ERROR_CODES,
   TRIGGER_ERROR_CODES,
+  isConfigValidationError,
   isContextBudgetError,
   isSecretError,
 } from "../src/index.js";
+
+test("config clients can identify rejected edits across SDK copies", () => {
+  const error = new ConfigValidationError("Choose a valid mode.");
+  expect(isConfigValidationError(error)).toBe(true);
+  expect(isConfigValidationError(Object.assign(new Error(error.message), { code: error.code }))).toBe(true);
+  expect(isConfigValidationError(new Error(error.message))).toBe(false);
+  expect(isConfigValidationError(null)).toBe(false);
+});
 
 test("error code maps are frozen and contain all contract error codes", () => {
   expect(Object.isFrozen(TOOL_ERROR_CODES)).toBe(true);

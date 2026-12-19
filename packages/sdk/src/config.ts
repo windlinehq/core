@@ -1,5 +1,16 @@
 import type { ConfigRecord, ConfigValue, JsonSchema } from "./core.js";
 
+/** A proposed edit failed validation before it reached config.toml. The draft can be corrected and retried. */
+export class ConfigValidationError extends Error {
+  readonly code = "CONFIG_VALIDATION_FAILED";
+  readonly name = "ConfigValidationError";
+}
+
+/** A plugin and its host can load separate copies of the SDK. */
+export function isConfigValidationError(error: unknown): error is ConfigValidationError {
+  return error instanceof Error && "code" in error && error.code === "CONFIG_VALIDATION_FAILED";
+}
+
 /** A complete replacement for each named top-level property. null removes a key. */
 export type ConfigPatch = Readonly<Record<string, ConfigValue>>;
 

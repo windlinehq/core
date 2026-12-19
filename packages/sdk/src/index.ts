@@ -107,6 +107,7 @@ export type {
 } from "./permissions.js";
 
 export type * from "./config.js";
+export { ConfigValidationError, isConfigValidationError } from "./config.js";
 
 export {
   AUTH_EDITABLE_FIELDS,
