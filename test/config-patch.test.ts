@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { chmodSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { configSlice, parseConfig } from "../src/config";
+import { configSlice, copyConfigRecord, parseConfig } from "../src/config";
 import { patchConfig } from "../src/config-edit";
 import { withTempHome } from "./plugin-fixtures";
 
@@ -116,4 +116,13 @@ test("keeps temporal literals and nested arrays in unrelated inline fields", asy
     patchConfig(path, "demo", slice(path), { old: null, enabled: true });
     expect(readFileSync(path, "utf8")).toBe("demo = { " + other + ", enabled = true } # inline");
   });
+});
+
+test("can compose and freeze a candidate using previously frozen config objects", () => {
+  const previous = copyConfigRecord({ nested: { values: [1, 2] } });
+  const next = copyConfigRecord(Object.assign(Object.create(null), previous, { newKey: true }));
+  expect(next).toEqual({ nested: { values: [1, 2] }, newKey: true });
+  expect(Object.getPrototypeOf(next)).toBeNull();
+  expect(Object.isFrozen(next.nested)).toBe(true);
+  expect(next.nested).not.toBe(previous.nested);
 });

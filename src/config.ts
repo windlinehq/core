@@ -91,7 +91,7 @@ function copyValue(value: unknown): unknown {
   const array = arrayIsArray(value);
   if (!array) {
     const prototype = objectGetPrototypeOf(value);
-    if (prototype !== objectPrototype) {
+    if (prototype !== objectPrototype && prototype !== null) {
       for (let i = 0; i < timeFormats.length; i++) {
         const time = timeFormats[i];
         if (time.prototype === prototype) return reflectApply(time.format, value, []);
