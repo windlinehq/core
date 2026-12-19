@@ -97,7 +97,7 @@ export {
   mintTokenPermissionNode,
   permissions,
   secretPermissions,
-  settingsPermissions,
+  configPermissions,
   toolsPermissions,
   triggersPermissions,
 } from "./permissions.js";
@@ -106,39 +106,7 @@ export type {
   SecretPermissionScope,
 } from "./permissions.js";
 
-export {
-  SETTINGS_EDITABLE_FIELDS,
-  SETTINGS_EVENT_SCHEMAS,
-  SETTINGS_EVENTS,
-  SETTINGS_SCOPE_REF,
-} from "./scopes/settings.js";
-export * from "./settings-provider.js";
-export { assertSettingsItems, sameSettingValue, validateSettingValue } from "./settings-validation.js";
-export type {
-  Availability,
-  ItemBase,
-  Option,
-  SettingAction,
-  SettingDisplay,
-  SettingGroup,
-  SettingInput,
-  SettingValue,
-  Tone,
-  ValueSpec,
-  SettingsAccess,
-  SettingsChange,
-  SettingsEdit,
-  SettingsEventMap,
-  SettingsInvocation,
-  SettingsIssue,
-  SettingsItem,
-  SettingsResult,
-  SettingsScope,
-  SettingsScopeProvider,
-  SettingsSession,
-  SettingsSnapshot,
-} from "./scopes/settings.js";
-export type { SettingValueResult } from "./settings-validation.js";
+export type * from "./config.js";
 
 export {
   AUTH_EDITABLE_FIELDS,

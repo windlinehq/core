@@ -18,9 +18,6 @@ import {
   SCOPE_REFS,
   SECRET_EDITABLE_FIELDS,
   SECRET_EVENTS,
-  SETTINGS_EDITABLE_FIELDS,
-  SETTINGS_EVENT_SCHEMAS,
-  SETTINGS_EVENTS,
   SECRET_MAX_VALUE_BYTES,
   TOOLS_EDITABLE_FIELDS,
   TOOLS_EVENTS,
@@ -29,7 +26,7 @@ import {
   scopes,
 } from "../src/index.js";
 
-test("scope catalog contains all eight scopes with expected cardinalities and immutability", () => {
+test("scope catalog contains all seven scopes with expected cardinalities and immutability", () => {
   expect(Object.isFrozen(scopes)).toBe(true);
   expect(scopes.every(Object.isFrozen)).toBe(true);
   expect(scopes).toEqual([
@@ -40,13 +37,12 @@ test("scope catalog contains all eight scopes with expected cardinalities and im
     { name: "inference", version: 1, cardinality: "multiple" },
     { name: "tools", version: 1, cardinality: "multiple" },
     { name: "secret", version: 1, cardinality: "multiple" },
-    { name: "settings", version: 1, cardinality: "multiple" },
   ]);
 
   const single = scopes.filter((s) => s.cardinality === "single").map((s) => `${s.name}@${s.version}`);
   const multiple = scopes.filter((s) => s.cardinality === "multiple").map((s) => `${s.name}@${s.version}`);
   expect(single).toEqual(["agent@1", "context@1", "triggers@1"]);
-  expect(multiple).toEqual(["auth@1", "inference@1", "tools@1", "secret@1", "settings@1"]);
+  expect(multiple).toEqual(["auth@1", "inference@1", "tools@1", "secret@1"]);
 });
 
 test("SCOPE_REFS and CORE_LIFECYCLE_EVENTS are frozen and match catalog entries", () => {
@@ -85,7 +81,6 @@ test("every scope event has a frozen editableFields entry with valid RFC 6901 JS
     ...Object.values(INFERENCE_EVENTS),
     ...Object.values(TOOLS_EVENTS),
     ...Object.values(SECRET_EVENTS),
-    ...Object.values(SETTINGS_EVENTS),
   ].sort();
 
   expect(Object.isFrozen(SCOPE_EDITABLE_FIELDS)).toBe(true);
@@ -122,12 +117,6 @@ test("every scope event has a frozen editableFields entry with valid RFC 6901 JS
   expect(AUTH_EDITABLE_FIELDS["auth@1:AuthVerify"]).toEqual([]);
   expect(TOOLS_EDITABLE_FIELDS["tools@1:ToolsChanged"]).toEqual([]);
   expect(SECRET_EDITABLE_FIELDS["secret@1:SecretRead"]).toEqual([]);
-  expect(SETTINGS_EDITABLE_FIELDS["settings@1:Changed"]).toEqual([]);
-  expect(SETTINGS_EVENT_SCHEMAS["settings@1:Changed"]).toEqual({
-    type: "object",
-    properties: {},
-    additionalProperties: false,
-  });
   expect(TRIGGERS_EDITABLE_FIELDS["triggers@1:TriggerFire"]).toEqual([]);
   expect(TRIGGERS_EDITABLE_FIELDS["triggers@1:TriggerCreate"]).toEqual([
     "/name",

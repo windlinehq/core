@@ -1,0 +1,94 @@
+import type { ConfigRecord, ConfigValue, JsonSchema } from "./core.js";
+
+/** A complete replacement for each named top-level property. null removes a key. */
+export type ConfigPatch = Readonly<Record<string, ConfigValue>>;
+
+export interface ConfigOption {
+  readonly value: ConfigValue;
+  readonly label: string;
+  readonly description?: string;
+  readonly disabled?: boolean;
+}
+
+/** x-windline metadata on an individual top-level JSON Schema property. */
+export interface ConfigField {
+  readonly editable?: boolean;
+  readonly live?: boolean;
+  readonly control?: "duration" | "path" | "multiline" | "select" | "multiselect" | "json";
+  readonly options?: string;
+  readonly group?: string;
+  readonly unit?: string;
+}
+
+export interface ConfigAction {
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly group?: string;
+  readonly disabled?: boolean;
+  readonly confirmation?: string;
+  /** Object schema for ephemeral arguments. writeOnly fields must be masked. */
+  readonly input?: JsonSchema;
+}
+
+export interface ConfigDisplay {
+  readonly title: string;
+  readonly text: string;
+  readonly group?: string;
+  readonly href?: string;
+  readonly tone?: "neutral" | "success" | "warning" | "danger";
+}
+
+export interface ConfigDetails {
+  /** Option lists keyed by the x-windline.options identifier. */
+  readonly options?: Readonly<Record<string, readonly ConfigOption[]>>;
+  readonly actions?: readonly ConfigAction[];
+  readonly displays?: readonly ConfigDisplay[];
+}
+
+export interface ConfigDescription extends ConfigDetails {
+  readonly plugin: string;
+  readonly title: string;
+  readonly revision: number;
+  readonly schema: JsonSchema;
+  /** Committed, explicitly configured public values only. */
+  readonly values: ConfigRecord;
+  readonly writable: boolean;
+  readonly restartPending: readonly string[];
+}
+
+export interface ConfigQuery {
+  /** Full plugin slice with any proposed edits applied. Treat drafts as untrusted. */
+  readonly values: ConfigRecord;
+  readonly userId: string;
+}
+
+export interface ConfigInvocation extends ConfigQuery {
+  readonly id: string;
+  readonly input: ConfigRecord;
+}
+
+type MaybePromise<T> = T | Promise<T>;
+
+/** Optional runtime supplements to a plugin's manifest config schema. */
+export interface ConfigExtension {
+  /** Validate a candidate slice before writing or reloading. Throw a safe message on failure. */
+  validate?(values: ConfigRecord): MaybePromise<void>;
+  describe?(query: ConfigQuery): MaybePromise<ConfigDetails>;
+  /** Called only for advertised actions against committed values, never drafts. */
+  action?(invocation: ConfigInvocation): MaybePromise<void>;
+}
+
+export interface ConfigHandle {
+  /** Current immutable effective slice for this plugin, excluding pending restart edits. */
+  get(): ConfigRecord;
+  onChange(listener: (values: ConfigRecord, previous: ConfigRecord) => MaybePromise<void>): () => void;
+  /** Subscribe to value-free notifications, including runtime option and status changes. */
+  onInvalidate(listener: (plugin: string) => void): () => void;
+  invalidate(): void;
+  /** Client API. Core checks the user's token and the bound calling plugin. */
+  list(token: string): Promise<string[]>;
+  describe(token: string, plugin: string, draft?: ConfigPatch): Promise<ConfigDescription>;
+  patch(token: string, plugin: string, revision: number, patch: ConfigPatch): Promise<ConfigDescription>;
+  action(token: string, plugin: string, revision: number, id: string, input?: ConfigRecord, confirmed?: boolean): Promise<ConfigDescription>;
+}

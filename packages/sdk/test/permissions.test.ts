@@ -15,7 +15,7 @@ import {
   mintTokenPermissionNode,
   permissions,
   secretPermissions,
-  settingsPermissions,
+  configPermissions,
   toolsPermissions,
   triggersPermissions,
 } from "../src/index.js";
@@ -140,11 +140,11 @@ test("scope permission node helpers produce valid nodes", () => {
     triggersPermissions.fire,
     triggersPermissions.externalDeliver,
 
-    settingsPermissions.all,
-    settingsPermissions.providersAll("windline-anthropic"),
-    settingsPermissions.read("windline-anthropic"),
-    settingsPermissions.write("windline-anthropic"),
-    settingsPermissions.action("windline-anthropic", "test-connection"),
+    configPermissions.all,
+    configPermissions.pluginsAll("windline-anthropic"),
+    configPermissions.read("windline-anthropic"),
+    configPermissions.write("windline-anthropic"),
+    configPermissions.action("windline-anthropic", "test-connection"),
 
     secretPermissions.all,
     secretPermissions.pluginAll("windline-anthropic"),
@@ -168,10 +168,10 @@ test("scope permission node helpers produce valid nodes", () => {
   expect(() => agentPermissions.sessionRead("bad.session")).toThrow(/Invalid sessionId/);
   expect(inferencePermissions.providerRun("windline-codex")).toBe("inference.providers.windline-codex.run");
   expect(inferencePermissions.providerRun("a.b_c")).toBe("inference.providers.a_2Eb_5Fc.run");
-  expect(settingsPermissions.read("provider.name")).toBe("settings.providers.provider_2Ename.read");
-  expect(settingsPermissions.write("provider.name")).toBe("settings.providers.provider_2Ename.write");
-  expect(settingsPermissions.action("provider.name", "test_connection")).toBe(
-    "settings.providers.provider_2Ename.action.test_5Fconnection",
+  expect(configPermissions.read("provider.name")).toBe("config.plugins.provider_2Ename.read");
+  expect(configPermissions.write("provider.name")).toBe("config.plugins.provider_2Ename.write");
+  expect(configPermissions.action("provider.name", "test_connection")).toBe(
+    "config.plugins.provider_2Ename.action.test_5Fconnection",
   );
   expect(secretPermissions.forScope({ kind: "plugin", plugin: "windline-anthropic" }, "read")).toBe(
     "secret.plugin.windline-anthropic.read",
@@ -190,7 +190,7 @@ test("scope permission node helpers produce valid nodes", () => {
   expect(permissions.secret).toBe(secretPermissions);
   expect(permissions.tools).toBe(toolsPermissions);
   expect(permissions.triggers).toBe(triggersPermissions);
-  expect(permissions.settings).toBe(settingsPermissions);
+  expect(permissions.config).toBe(configPermissions);
   expect(permissions.auth).toBe(authPermissions);
   expect(permissions.core).toBe(corePermissions);
 });

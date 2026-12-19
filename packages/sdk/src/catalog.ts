@@ -17,7 +17,6 @@ export const SCOPE_REFS = Object.freeze({
   inference: "inference@1",
   tools: "tools@1",
   secret: "secret@1",
-  settings: "settings@1",
 } as const);
 
 export type KnownScopeRef = (typeof SCOPE_REFS)[keyof typeof SCOPE_REFS];
@@ -38,5 +37,4 @@ export const scopes: readonly Readonly<ScopeMetadata>[] = Object.freeze([
   Object.freeze({ name: "inference", version: 1, cardinality: "multiple" as const }),
   Object.freeze({ name: "tools", version: 1, cardinality: "multiple" as const }),
   Object.freeze({ name: "secret", version: 1, cardinality: "multiple" as const }),
-  Object.freeze({ name: "settings", version: 1, cardinality: "multiple" as const }),
 ]);

@@ -3,7 +3,6 @@ import { AUTH_EDITABLE_FIELDS, type AuthEventMap, type AuthScope, type AuthScope
 import { CONTEXT_EDITABLE_FIELDS, type ContextEventMap, type ContextScope, type ContextScopeProvider } from "./context.js";
 import { INFERENCE_EDITABLE_FIELDS, type InferenceEventMap, type InferenceScope, type InferenceScopeProvider } from "./inference.js";
 import { SECRET_EDITABLE_FIELDS, type SecretEventMap, type SecretScopeMethods, type SecretScopeProvider } from "./secret.js";
-import { SETTINGS_EDITABLE_FIELDS, type SettingsEventMap, type SettingsScope, type SettingsScopeProvider } from "./settings.js";
 import { TOOLS_EDITABLE_FIELDS, type ToolsEventMap, type ToolsScope, type ToolsScopeProvider } from "./tools.js";
 import { TRIGGERS_EDITABLE_FIELDS, type TriggersEventMap, type TriggersScope, type TriggersScopeProvider } from "./triggers.js";
 
@@ -16,7 +15,6 @@ export interface ScopeContractMap {
   "inference@1": InferenceScope;
   "tools@1": ToolsScope;
   "secret@1": SecretScopeMethods;
-  "settings@1": SettingsScope;
 }
 
 /** Maps each known @1 scope ref to its provider-side implementation contract. */
@@ -28,7 +26,6 @@ export interface ScopeProviderMap {
   "inference@1": InferenceScopeProvider;
   "tools@1": ToolsScopeProvider;
   "secret@1": SecretScopeProvider;
-  "settings@1": SettingsScopeProvider;
 }
 
 /** Maps each known @1 scope ref to its event payload map. */
@@ -40,7 +37,6 @@ export interface ScopeEventMap {
   "inference@1": InferenceEventMap;
   "tools@1": ToolsEventMap;
   "secret@1": SecretEventMap;
-  "settings@1": SettingsEventMap;
 }
 
 /** Combined frozen map of RFC 6901 editableFields lists for every standard scope event. */
@@ -52,5 +48,4 @@ export const SCOPE_EDITABLE_FIELDS: Readonly<Record<string, readonly string[]>> 
   ...INFERENCE_EDITABLE_FIELDS,
   ...TOOLS_EDITABLE_FIELDS,
   ...SECRET_EDITABLE_FIELDS,
-  ...SETTINGS_EDITABLE_FIELDS,
 });

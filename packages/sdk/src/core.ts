@@ -1,3 +1,4 @@
+import type { ConfigExtension, ConfigHandle } from "./config.js";
 import type { EventScopeRef, ScopeRef } from "./catalog.js";
 
 export type JsonSchema = Record<string, unknown>;
@@ -292,7 +293,7 @@ export interface PluginContext {
   name: string;
   dataDir: string;
   missingWantedScopes: ScopeRef[];
-  readonly config: ConfigRecord;
+  readonly config: ConfigHandle;
   readonly scopes: ScopesHandle;
   /** Look up a started plugin by canonical name. Available since SDK 0.2.1. */
   readonly pluginMetadata?: (name: string) => PluginMetadata | undefined;
@@ -310,6 +311,7 @@ export interface PluginContext {
 }
 
 export interface PluginDefinition {
+  config?: ConfigExtension;
   init(context: PluginContext): void | Promise<void>;
   unload?(): void | Promise<void>;
   run?(invocation: PluginRunInvocation): void | number | Promise<void | number>;

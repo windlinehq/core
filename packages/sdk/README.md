@@ -18,7 +18,7 @@ npm install @windline/sdk
 
 ## Scopes
 
-The exported `scopes` catalog is deeply frozen and lists all eight `@1` scopes with their cardinality:
+The exported `scopes` catalog is deeply frozen and lists all seven `@1` scopes with their cardinality:
 
 | Scope | Cardinality | Role |
 | --- | --- | --- |
@@ -29,17 +29,10 @@ The exported `scopes` catalog is deeply frozen and lists all eight `@1` scopes w
 | `inference@1` | `multiple` | Stateless model inference (`run()` with plain messages or `ContextHandoff`), model discovery, and capabilities |
 | `tools@1` | `multiple` | Tool discovery, schema definition, and invocation |
 | `secret@1` | `multiple` | Plugin and user secret storage, retrieval, metadata lookup, and rotation |
-| `settings@1` | `multiple` | Provider-owned settings trees, drafts, saves, live changes, and actions |
 
 `auth@1` providers can describe sign-in forms and request additional steps.
 Use `getAuthForm`, `assertAuthForm` and `isAuthFormPayload` to render and check
 the current step. See the [sign-in guide](../../docs/AUTH.md) for examples.
-
-`settings@1` defines the wire contract for provider-owned settings trees and
-editing sessions. The SDK also exports `createSettingsProvider` for providers
-that want its delegation checks, session handling, and event notifications.
-See the [core settings scope guide](../../docs/SETTINGS.md) for its options,
-method contract, event declarations, and permission helpers.
 
 `agent@1` adds optional `getMessageFile(sessionId, messageId, blobId, opts)`
 for authorized reads of files attached to a specific message. It returns
@@ -49,6 +42,67 @@ compatible. `UpdateSessionPatch.projectId` supports authorized moves between
 projects. Session records can also report a verified `parentRunId`, while
 `SessionState.lastRun` and `interactions` help clients restore the latest turn
 status and currently pending interaction prompts.
+
+## Live config in 0.3.0
+
+Declare a JSON Schema in the `config` field of `windline.json`. Each top-level
+property opts into client access and runtime changes separately.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "region": {
+      "title": "Region",
+      "type": "string",
+      "x-windline": { "editable": true, "live": true, "options": "regions" }
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+Read `context.config.get()` once at the start of an operation to keep the
+same frozen snapshot throughout. Use
+`context.config.onChange((next, previous) => { ... })` to update derived state. Apply your own defaults for missing keys.
+Schema defaults are hints for clients. A change to a field without `live: true`
+takes effect after a restart.
+
+A static field needs no provider code. For dynamic choices, status displays
+or actions, add `config` to the plugin definition.
+
+```ts
+import type { PluginDefinition } from "@windline/sdk";
+
+export default {
+  init(context) {
+    context.config.onChange(next => {
+      context.log(next.region ? "Region configured" : "Using default region");
+    });
+  },
+  config: {
+    describe({ values }) {
+      return {
+        options: { regions: [{ value: "west", label: "West" }] },
+        displays: [{ title: "Region", text: String(values.region ?? "Automatic") }],
+      };
+    },
+  },
+} satisfies PluginDefinition;
+```
+
+Call `context.config.invalidate()` when choices or status change independently
+of the file. Clients use `list(token)`, `describe(token, plugin, draft?)`,
+`patch(token, plugin, revision, patch)` and
+`action(token, plugin, revision, id, input?, confirmed?)` on the same handle. Client drafts stay local.
+A patch replaces whole top-level properties and uses `null` to unset one.
+Use `onInvalidate` to refresh a view and check the revision before saving.
+
+Keep secret values and operator policy outside editable properties, including
+nested objects. Treat draft values as untrusted and keep `describe` free of
+side effects. Advertise actions in `describe` and implement them in
+`config.action` using committed values. Use `config.validate` to reject
+invalid combinations before a write or reload.
 
 ## Titled interruptions
 
@@ -149,30 +203,15 @@ import {
   inferencePermissions,
   mintTokenPermissionNode,
   secretPermissions,
-  SETTINGS_EDITABLE_FIELDS,
-  SETTINGS_EVENT_SCHEMAS,
-  settingsPermissions,
+  configPermissions,
 } from "@windline/sdk";
 
 const sessionWrite = agentPermissions.sessionWrite("sess_01");
 const providerRun = inferencePermissions.providerRun("windline-codex");
 const mintNode = mintTokenPermissionNode("oidc:alice@example.com");
 const secretRead = secretPermissions.plugin("windline-anthropic", "read");
-const settingsWrite = settingsPermissions.write("windline-anthropic");
+const configWrite = configPermissions.write("windline-anthropic");
 const editable = AGENT_EDITABLE_FIELDS;
-```
-
-Settings providers can declare the standard empty `Changed` event directly in
-their plugin definitions:
-
-```ts
-import { SETTINGS_EDITABLE_FIELDS, SETTINGS_EVENT_SCHEMAS } from "@windline/sdk";
-
-export default {
-  eventSchemas: { ...SETTINGS_EVENT_SCHEMAS },
-  editableFields: { ...SETTINGS_EDITABLE_FIELDS },
-  // scopes and init ...
-};
 ```
 
 ## License

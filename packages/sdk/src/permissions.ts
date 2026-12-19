@@ -265,19 +265,19 @@ export const triggersPermissions = Object.freeze({
   externalDeliver: "triggers.external.deliver",
 } as const);
 
-export const settingsPermissions = Object.freeze({
-  all: "settings.*",
-  providersAll(provider: string): string {
-    return `settings.providers.${encodePermissionSegment(provider)}.*`;
+export const configPermissions = Object.freeze({
+  all: "config.*",
+  pluginsAll(plugin: string): string {
+    return `config.plugins.${encodePermissionSegment(plugin)}.*`;
   },
-  read(provider: string): string {
-    return `settings.providers.${encodePermissionSegment(provider)}.read`;
+  read(plugin: string): string {
+    return `config.plugins.${encodePermissionSegment(plugin)}.read`;
   },
-  write(provider: string): string {
-    return `settings.providers.${encodePermissionSegment(provider)}.write`;
+  write(plugin: string): string {
+    return `config.plugins.${encodePermissionSegment(plugin)}.write`;
   },
-  action(provider: string, actionId: string): string {
-    return `settings.providers.${encodePermissionSegment(provider)}.action.${encodePermissionSegment(actionId)}`;
+  action(plugin: string, actionId: string): string {
+    return `config.plugins.${encodePermissionSegment(plugin)}.action.${encodePermissionSegment(actionId)}`;
   },
 } as const);
 
@@ -290,5 +290,5 @@ export const permissions = Object.freeze({
   secret: secretPermissions,
   tools: toolsPermissions,
   triggers: triggersPermissions,
-  settings: settingsPermissions,
+  config: configPermissions,
 } as const);
