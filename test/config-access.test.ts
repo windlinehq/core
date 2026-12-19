@@ -1,0 +1,137 @@
+import { expect, test } from "bun:test";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { configPermissions, type ConfigHandle } from "@windline/sdk";
+import { startCore } from "../src/core";
+import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
+
+const schema = {
+  type: "object",
+  properties: {
+    limit: { type: "integer", "x-windline": { editable: true, live: true } },
+    ceiling: { type: "integer", "x-windline": { editable: true } },
+    binary: { type: "string" },
+  },
+  additionalProperties: false,
+};
+
+const source = `
+  export let calls = 0;
+  let pending;
+  export function pause(stage) {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    pending = { stage, entered, resume };
+    return { entered: entered.promise, resume: resume.resolve };
+  }
+  async function checkpoint(stage) {
+    if (pending?.stage !== stage) return;
+    const {entered, resume} = pending;
+    pending = undefined;
+    entered.resolve();
+    await resume.promise;
+  }
+  export let config;
+  export default {
+    init(ctx) { config = ctx.config; },
+    config: {
+      async validate(values) {
+        await checkpoint("validate");
+        if (values.limit > values.ceiling) throw new Error("Above ceiling");
+      },
+      async describe() {
+        await checkpoint("describe");
+        return { actions: [{ id: "refresh", title: "Refresh" }] };
+      },
+      action() { calls++; }
+    }
+  };
+`;
+
+for (const operation of ["patch", "action"] as const) {
+  test(`a permission revoked during async ${operation} checks prevents dispatch`, async () => {
+    await withTempHome(async home => {
+      const plugin = await writePlugin(home, "demo", { config: schema }, source);
+      const client = await writePlugin(home, "client", {}, `
+        export let api;
+        export default { init(context) { api = context.config; } };
+      `);
+      const core = await startCore({ home });
+      try {
+        expect(core.rejected).toEqual([]);
+        const { permissions, tokens } = core;
+        const user = permissions.createUser("reader");
+        const grant = operation === "patch" ? configPermissions.write("demo") : configPermissions.action("demo", "refresh");
+        permissions.grantUserPermission(user.id, configPermissions.read("demo"));
+        permissions.grantUserPermission(user.id, grant);
+        const { token } = tokens.mint({ userId: user.id });
+        const api: ConfigHandle = (await loadPlugin(client)).api;
+        const target = await loadPlugin(plugin);
+        const { revision } = await api.describe(token, "demo");
+        const gate = target.pause(operation === "patch" ? "validate" : "describe");
+        const attempt = operation === "patch" ? api.patch(token, "demo", revision, { limit: 2 })
+          : api.action(token, "demo", revision, "refresh");
+        await gate.entered;
+        permissions.revokeUserPermission(user.id, grant);
+        gate.resume();
+        await expect(attempt).rejects.toThrow(/denied/i);
+        expect(target.calls).toBe(0);
+        expect(await readFile(join(home, "config.toml"), "utf8")).toBe("");
+      } finally {
+        await core.stop();
+      }
+    });
+  });
+}
+
+test("a mixed live and restart patch cannot activate an invalid combination", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", { config: schema }, source);
+    const path = join(home, "config.toml");
+    await writeFile(path, "[demo]\nlimit = 1\nceiling = 2\n");
+    const core = await startCore({ home });
+    try {
+      const api: ConfigHandle = (await loadPlugin(plugin)).config;
+      const token = core.getRootCliToken();
+      const { revision } = await api.describe(token, "demo");
+      // Valid on restart, invalid if applied piecemeal to the running instance.
+      await expect(api.patch(token, "demo", revision, { limit: 4, ceiling: 5 })).rejects.toThrow();
+      expect(api.get()).toEqual({ limit: 1, ceiling: 2 });
+      expect(await readFile(path, "utf8")).toBe("[demo]\nlimit = 1\nceiling = 2\n");
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("restart-only writes notify open clients while private fields stay out of their descriptions", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", { config: schema }, source);
+    const path = join(home, "config.toml");
+    await writeFile(path, "[demo]\nlimit = 1\nceiling = 2\nbinary = 'original'\n");
+    const core = await startCore({ home });
+    try {
+      const api: ConfigHandle = (await loadPlugin(plugin)).config;
+      const token = core.getRootCliToken();
+      const old = api.get();
+      const invalidations: string[] = [];
+      const off = api.onInvalidate(name => { invalidations.push(name); });
+      const { revision } = await api.describe(token, "demo");
+      const changed = await api.patch(token, "demo", revision, { ceiling: 5 });
+      expect(changed.restartPending).toEqual(["ceiling"]);
+      expect(changed.values).toEqual({ limit: 1, ceiling: 5 });
+      expect(invalidations).toEqual(["demo"]);
+      off();
+      expect(api.get()).toEqual(old);
+      await writeFile(path, "[demo]\nlimit = 2\nceiling = 5\nbinary = 'private'\n");
+      for (let i = 0; i < 100 && api.get().limit !== 2; i++) await Bun.sleep(20);
+      expect(api.get()).toEqual({ limit: 2, ceiling: 2, binary: "original" });
+      const result = await api.describe(token, "demo");
+      expect(result.restartPending).toEqual(["ceiling"]);
+      expect(JSON.stringify(result)).not.toMatch(/private|binary/);
+      expect(invalidations).toEqual(["demo"]);
+    } finally {
+      await core.stop();
+    }
+  });
+});
