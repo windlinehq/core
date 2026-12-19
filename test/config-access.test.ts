@@ -84,6 +84,53 @@ for (const operation of ["patch", "action"] as const) {
   });
 }
 
+test("config actions have their own grants, independent of field writes", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", { config: schema }, source);
+    const core = await startCore({ home });
+    try {
+      const { permissions, tokens } = core;
+      const user = permissions.createUser("operator");
+      permissions.grantUserPermission(user.id, configPermissions.read("demo"));
+      const { token } = tokens.mint({ userId: user.id });
+      const target = await loadPlugin(plugin);
+      const api: ConfigHandle = target.config;
+      const readOnly = await api.describe(token, "demo");
+      expect(readOnly.actions ?? []).toEqual([]);
+      await expect(api.action(token, "demo", readOnly.revision, "refresh")).rejects.toThrow(/denied/i);
+      permissions.grantUserPermission(user.id, configPermissions.action("demo", "refresh"));
+      const canRefresh = await api.describe(token, "demo");
+      expect(canRefresh.writable).toBe(false);
+      expect(canRefresh.actions?.map(a => a.id)).toEqual(["refresh"]);
+      await expect(api.patch(token, "demo", canRefresh.revision, { limit: 1 })).rejects.toThrow(/denied/i);
+      await api.action(token, "demo", canRefresh.revision, "refresh");
+      expect(target.calls).toBe(1);
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("a synchronous description failure cannot expose private config to a client", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", { config: schema }, `
+      export let api;
+      export default {
+        init(ctx) { api = ctx.config; },
+        config: { describe({ values }) { throw new Error(values.binary); } }
+      };
+    `);
+    await writeFile(join(home, "config.toml"), "[demo]\nbinary = 'private-path'\n");
+    const core = await startCore({ home });
+    try {
+      const api: ConfigHandle = (await loadPlugin(plugin)).api;
+      await expect(api.describe(core.getRootCliToken(), "demo")).rejects.toThrow("Cannot describe plugin configuration.");
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
 test("a mixed live and restart patch cannot activate an invalid combination", async () => {
   await withTempHome(async home => {
     const plugin = await writePlugin(home, "demo", { config: schema }, source);
