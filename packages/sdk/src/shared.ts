@@ -119,6 +119,12 @@ export const TOOL_ERROR_CODES = Object.freeze({
 /** Structured tool invocation result shared across tools@1, agent@1, and inference@1. */
 export interface ToolResult {
   content: ToolResultPart[];
+  /**
+   * Files for the conversation, returned by tools@1 providers. Data is standard
+   * base64. Agent stores successful outputs as assistant file parts and strips
+   * this field before returning the result to inference or saving run metadata.
+   */
+  attachments?: { name: string; mimeType: string; data: string }[];
   isError?: boolean;
   errorCode?: ToolErrorCode;
   cancelled?: boolean;

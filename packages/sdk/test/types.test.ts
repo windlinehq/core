@@ -145,6 +145,7 @@ test("type-level contract assertions compile cleanly", () => {
   };
   const result: ToolResult = {
     content: [{ type: "text", text: "ok" }],
+    attachments: [{ name: "hello.txt", mimeType: "text/plain", data: "aGk=" }],
     isError: false,
   };
   const handoff: ContextHandoff = {
