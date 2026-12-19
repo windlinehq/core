@@ -157,3 +157,21 @@ test("rejects a linked entry that resolves outside the plugin folder", async () 
     );
   });
 });
+
+test("plugin icons must be small, local images inside the plugin directory", async () => {
+  await withTempHome(async home => {
+    const dir = await writePlugin(home, "example");
+    const outside = join(home, "secret.svg");
+    await writeFile(outside, "<svg/>");
+    await symlink(outside, join(dir, "linked.svg"));
+    await writeFile(join(dir, "large.png"), Buffer.alloc(65_537));
+    await writeFile(join(dir, "empty.webp"), "");
+    for (const icon of [
+      outside, "../../secret.svg", "linked.svg", "large.png", "empty.webp", "missing.svg",
+      "main.ts", "https://example.org/icon.png", { path: "icon.svg", monochrome: "true" },
+    ]) {
+      await writeFile(join(dir, "windline.json"), JSON.stringify({ ...baseManifest, icon }));
+      await expect(readInstallManifest(home, dir)).rejects.toThrow('field "icon"');
+    }
+  });
+});

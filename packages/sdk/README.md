@@ -50,6 +50,39 @@ projects. Session records can also report a verified `parentRunId`, while
 `SessionState.lastRun` and `interactions` help clients restore the latest turn
 status and currently pending interaction prompts.
 
+## Plugin and project icons
+
+Starting with SDK 0.2.1, a plugin can declare its public display name and
+icon in `windline.json`. Both fields are optional.
+
+```json
+{
+  "name": "example-tools",
+  "displayName": "Example Tools",
+  "icon": { "path": "assets/icon.svg", "monochrome": true },
+  "entry": "src/index.ts",
+  "provides": ["tools@1"]
+}
+```
+
+Use `"icon": "assets/icon.png"` for a full-color image. Paths are relative
+to the plugin folder and must resolve inside it. Core accepts SVG, PNG and
+WebP files up to 64 KiB. A missing or invalid path fails manifest validation.
+Restart Core to pick up changes.
+
+Call `context.pluginMetadata?.(providerName)` with a canonical plugin name
+to read the frozen `PluginMetadata` for a started plugin. Older hosts and
+unavailable plugins yield `undefined`. The lookup needs no additional scope.
+The icon is an `IconData` object containing `mimeType`, standard base64
+`data` and an optional `monochrome` flag. Display it as an image or, for
+monochrome artwork, a foreground-colored alpha mask. Never insert SVG source
+into HTML. Use a fallback when the icon is absent or fails to decode.
+
+Projects use the same image format through `agent@1`. Pass `icon` to
+`createProject` or `updateProject`. An update that omits `icon` preserves it,
+and `{ icon: null }` clears it. Both `getProject` and `listProjects` include
+the stored image.
+
 ## Usage
 
 ### Implementing a scope provider

@@ -8,6 +8,7 @@ import type {
   ContextHandoff,
   ContextScopeProvider,
   DeliveryMode,
+  IconData,
   InferenceRunRequest,
   InferenceScopeProvider,
   ItemBase,
@@ -15,6 +16,7 @@ import type {
   ModelRef,
   Option,
   PluginDefinition,
+  PluginMetadata,
   ReasoningEffort,
   ScopeContractMap,
   ScopeImplementation,
@@ -130,6 +132,17 @@ const _idWithScope: SecretSelector = { id: "sec_1", scope: { kind: "plugin", plu
 // Compile-time check: inference@1 exposes run() only (no generate()).
 // @ts-expect-error generate() was removed from inference@1
 type _NoGenerate = ScopeContractMap["inference@1"]["generate"];
+
+test("plugin icons and agent project icons share the same image contract", () => {
+  const icon: IconData = { mimeType: "image/svg+xml", data: "PHN2Zy8+" };
+  const plugin: PluginMetadata = { name: "example", icon };
+  const input: Parameters<AgentScope["createProject"]>[0] = {
+    name: "Demo", icon: plugin.icon, workspaceDir: "/tmp", delegation: "proof",
+  };
+  const patch: Parameters<AgentScope["updateProject"]>[1] = { icon: null };
+  expect(input.icon).toBe(icon);
+  expect(patch.icon).toBeNull();
+});
 
 test("type-level contract assertions compile cleanly", () => {
   const model: ModelRef = { provider: "windline-codex", model: "gpt-5", effort: "high", fast: true };

@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import type { PluginManifest } from "@windline/sdk";
 import { startCore } from "@windline/core";
-import { withTempHome, writePlugin } from "./plugin-fixtures";
+import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("loads a TypeScript plugin in core's process and registers all its scopes", async () => {
   await withTempHome(async (home) => {
@@ -239,5 +239,36 @@ test("skips a plugin whose data directory cannot be created", async () => {
     expect(core.rejected[0].name).toBe("a-blocked");
     expect(core.rejected[0].reason).toContain("Cannot create the data directory.");
     expect(await readFile(join(data, "a-blocked"), "utf8")).toBe("existing file");
+  });
+});
+
+test("plugin metadata exposes immutable icons only while the plugin is started", async () => {
+  await withTempHome(async home => {
+    const dir = await writePlugin(home, "art", {
+      displayName: "Art", icon: { path: "mark.svg", monochrome: true }, permissions: ["private.read"],
+    });
+    await writeFile(join(dir, "mark.svg"), "<svg/>");
+    const consumer = await writePlugin(home, "viewer", {}, `
+      export let lookup;
+      export default { init(ctx) { lookup = ctx.pluginMetadata; } };
+    `);
+    const core = await startCore({ home });
+    try {
+      const { lookup } = await loadPlugin(consumer);
+      const data = lookup("art");
+      expect(data).toEqual({
+        name: "art", displayName: "Art",
+        icon: { mimeType: "image/svg+xml", data: Buffer.from("<svg/>").toString("base64"), monochrome: true },
+      });
+      expect(Object.isFrozen(data)).toBeTrue();
+      expect(Object.isFrozen(data.icon)).toBeTrue();
+      expect(lookup("viewer")).toEqual({ name: "viewer" });
+      await core.unload("art");
+      expect(lookup("art")).toBeUndefined();
+      await core.unload("viewer");
+      expect(() => lookup("viewer")).toThrow();
+    } finally {
+      await core.stop();
+    }
   });
 });

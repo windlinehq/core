@@ -1,7 +1,14 @@
 import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
-import type { PluginManifest, ScopeRef } from "@windline/sdk";
+import type { IconData, PluginManifest, ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
+
+const iconTypes = new Map<string, IconData["mimeType"]>([
+  [".svg", "image/svg+xml"],
+  [".png", "image/png"],
+  [".webp", "image/webp"],
+]);
+const maxIconBytes = 65_536;
 
 const scopeRefPattern = /^[a-z][a-z0-9-]*@[1-9][0-9]*$/;
 const pluginShortnamePattern = /^[a-z][a-z0-9-]*$/;
@@ -81,12 +88,12 @@ async function readManifest(home: string, directory: string, installedName?: str
   }
   if (!isObject(fields)) invalid("windline.json", "Expected a JSON object.");
 
-  const allowed = ["name", "shortname", "entry", "provides", "require", "want", "hooks", "permissions", "config"];
+  const allowed = ["name", "shortname", "displayName", "icon", "entry", "provides", "require", "want", "hooks", "permissions", "config"];
   for (const field of Object.keys(fields)) {
     if (!allowed.includes(field)) invalid(field, "Unknown field.");
   }
 
-  const { name, shortname, entry, config } = fields;
+  const { name, shortname, displayName, entry, config } = fields;
   const entryExtensions = [".ts", ".js"];
   if (typeof name !== "string") invalid("name", "Expected a string.");
   if (installedName !== undefined && name !== installedName) invalid("name", "Must match the plugin folder name.");
@@ -97,6 +104,20 @@ async function readManifest(home: string, directory: string, installedName?: str
       invalid("shortname", "Expected a lowercase CLI identifier starting with a letter and containing only lowercase letters, digits, or hyphens.");
     }
     if (reservedPluginShortnames.has(shortname)) invalid("shortname", "Reserved shortname.");
+  }
+  if (displayName !== undefined && (typeof displayName !== "string" || !displayName.trim() || displayName.length > 160)) {
+    invalid("displayName", "Expected a non-empty string of at most 160 characters.");
+  }
+  let icon: PluginManifest["icon"];
+  if (typeof fields.icon === "string") icon = fields.icon;
+  else if (fields.icon !== undefined) {
+    const value = fields.icon;
+    if (!isObject(value) || typeof value.path !== "string" ||
+        Object.keys(value).some(key => key !== "path" && key !== "monochrome") ||
+        (value.monochrome !== undefined && typeof value.monochrome !== "boolean")) {
+      invalid("icon", "Expected a path or an object with path and optional monochrome flag.");
+    }
+    icon = { path: value.path, ...(value.monochrome === undefined ? {} : { monochrome: value.monochrome }) };
   }
   if (typeof entry !== "string" || win32.parse(entry).root || !entryExtensions.includes(extname(entry))) {
     invalid("entry", "Expected a relative path to a .ts or .js file.");
@@ -133,6 +154,8 @@ async function readManifest(home: string, directory: string, installedName?: str
   const manifest = {
     name,
     ...(shortname === undefined ? {} : { shortname }),
+    ...(displayName === undefined ? {} : { displayName }),
+    ...(icon === undefined ? {} : { icon }),
     entry,
     provides: scopes("provides", fields.provides),
     require: scopes("require", fields.require),
@@ -161,5 +184,28 @@ async function readManifest(home: string, directory: string, installedName?: str
   if (!entryFile.isFile() || !entryExtensions.includes(extname(entryPath))) {
     invalid("entry", "Expected a .ts or .js file.");
   }
-  return { manifest, entryPath };
+  if (icon === undefined) return { manifest, entryPath };
+
+  const sourcePath = typeof icon === "string" ? icon : icon.path;
+  const mimeType = iconTypes.get(extname(sourcePath).toLowerCase());
+  if (!mimeType || win32.parse(sourcePath).root || /[:\\\0]/.test(sourcePath)) {
+    invalid("icon", "Expected a relative path to an SVG, PNG or WebP image.");
+  }
+  const declaredIcon = resolve(directory, sourcePath);
+  if (!isInside(directory, declaredIcon)) invalid("icon", "Icon must stay inside the plugin folder.");
+  const iconPath = await realpath(declaredIcon).catch(() => invalid("icon", "Cannot resolve the icon file."));
+  if (!isInside(realDirectory, iconPath)) invalid("icon", "Icon must stay inside the plugin folder.");
+  const fileInfo = await stat(iconPath).catch(() => invalid("icon", "Cannot check the icon file."));
+  if (!fileInfo.isFile() || fileInfo.size === 0 || fileInfo.size > maxIconBytes ||
+      iconTypes.get(extname(iconPath).toLowerCase()) !== mimeType) {
+    invalid("icon", "Expected a non-empty image file of the declared type up to 64 KiB.");
+  }
+  const bytes = await readFile(iconPath).catch(() => invalid("icon", "Cannot read the icon file."));
+  if (bytes.length > maxIconBytes) invalid("icon", "Icon exceeds 64 KiB.");
+  const image = Object.freeze({
+    mimeType,
+    data: bytes.toString("base64"),
+    monochrome: typeof icon !== "string" && icon.monochrome === true,
+  });
+  return { manifest, entryPath, icon: image };
 }

@@ -244,9 +244,28 @@ export interface TokensHandle {
   readonly revokeDelegation: (delegationId: string, actor?: AdminActor) => boolean;
 }
 
+/** An inline image. Render in image context only, never as inline SVG markup. */
+export interface IconData {
+  readonly mimeType: "image/svg+xml" | "image/png" | "image/webp";
+  /** Standard base64 image bytes, up to 64 KiB decoded. */
+  readonly data: string;
+  /** Tint the alpha mask with the foreground color. Defaults to false. */
+  readonly monochrome?: boolean;
+}
+
+/** Public presentation data for a started plugin. */
+export interface PluginMetadata {
+  readonly name: string;
+  readonly displayName?: string;
+  readonly icon?: IconData;
+}
+
 export interface PluginManifest {
   name: string;
   shortname?: string;
+  displayName?: string;
+  /** Plugin-relative image file. A plain path preserves the image colors. */
+  icon?: string | { path: string; monochrome?: boolean };
   entry: string;
   provides?: ScopeRef[];
   require?: ScopeRef[];
@@ -275,6 +294,8 @@ export interface PluginContext {
   missingWantedScopes: ScopeRef[];
   readonly config: ConfigRecord;
   readonly scopes: ScopesHandle;
+  /** Look up a started plugin by canonical name. Available since SDK 0.2.1. */
+  readonly pluginMetadata?: (name: string) => PluginMetadata | undefined;
   readonly permissions: PermissionsHandle;
   readonly tokens: TokensHandle;
   log(message: string): void;

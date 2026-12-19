@@ -1,4 +1,4 @@
-import type { JsonSchema } from "../core.js";
+import type { IconData, JsonSchema } from "../core.js";
 import type {
   DelegationProof,
   DeliveryMode,
@@ -27,6 +27,7 @@ export type InteractionId = string;
 export interface Project {
   id: ProjectId;
   name: string;
+  icon?: IconData;
   /** Absolute default working directory on the Windline host. Plugins define their own access policies. */
   workspaceDir: string;
   defaultModel?: ModelRef;
@@ -272,6 +273,7 @@ export interface AgentAuthOptions {
 
 export interface CreateProjectInput {
   name: string;
+  icon?: IconData;
   /** Absolute default working directory on the Windline host. Plugins define their own access policies. */
   workspaceDir: string;
   defaultModel?: ModelRef;
@@ -281,7 +283,10 @@ export interface CreateProjectInput {
 
 export type UpdateProjectPatch = Partial<
   Pick<Project, "name" | "workspaceDir" | "defaultModel" | "metadata">
->;
+> & {
+  /** Omit to preserve the current icon, or pass null to clear it. */
+  icon?: IconData | null;
+};
 
 export interface CreateSessionInput {
   /** Defaults to manual. Only the owner can change this on an idle session. */

@@ -6,6 +6,7 @@ import type {
   PluginContext,
   PluginDefinition,
   PluginLifecycleEvent,
+  PluginMetadata,
   PluginRunInvocation,
   ScopeRef,
 } from "@windline/sdk";
@@ -38,6 +39,7 @@ export interface StartCoreOptions {
 type ValidatedPlugin = Awaited<ReturnType<typeof readPluginManifest>>;
 type RegisteredPlugin = ValidatedPlugin & { dataDir: string };
 type StartedPlugin = Pick<RegisteredPlugin, "manifest" | "dataDir"> & {
+  metadata: PluginMetadata;
   context: PluginContext;
   deactivate: (message: string) => void;
   unload: PluginDefinition["unload"];
@@ -264,7 +266,7 @@ export async function startCore(options: StartCoreOptions = {}) {
     const next = pending.findIndex(({ manifest }) => manifest.require.every(registry.hasProvider));
     if (next === -1) break;
 
-    const [{ manifest, entryPath, dataDir }] = pending.splice(next, 1);
+    const [{ manifest, entryPath, dataDir, icon }] = pending.splice(next, 1);
     const { name } = manifest;
     const principal = `plugin:${name}`;
     const logPrefix = `plugin ${singleLine(name)}: `;
@@ -324,6 +326,10 @@ export async function startCore(options: StartCoreOptions = {}) {
         missingWantedScopes,
         config: slice,
         scopes: scopesApi,
+        pluginMetadata(pluginName) {
+          checkActive();
+          return started.get(pluginName)?.metadata;
+        },
         permissions: permissionsApi,
         tokens: tokensApi,
         log(message: string) {
@@ -345,6 +351,11 @@ export async function startCore(options: StartCoreOptions = {}) {
       emitter.start(hooks, eventSchemas, editableFields);
       started.set(name, {
         manifest,
+        metadata: objectFreeze({
+          name,
+          ...(manifest.displayName === undefined ? {} : { displayName: manifest.displayName }),
+          ...(icon === undefined ? {} : { icon }),
+        }),
         dataDir,
         context,
         unload,
