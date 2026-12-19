@@ -141,6 +141,46 @@ test("Core exposes only editable schema values and separates live from restart c
   });
 });
 
+test("model choices expose frozen capabilities and validate picker metadata", async () => {
+  await withTempHome(async home => {
+    const target = await writePlugin(home, "demo", { config: schema }, `
+      export let config;
+      export const option = {
+        value: { provider: "demo", model: "small" }, label: "Small",
+        efforts: ["low", "high"], supportsFast: true, privateInfo: "ignored"
+      };
+      export default {
+        init(context) { config = context.config; },
+        config: { describe() { return { options: {
+          models: [option], tools: [{ value: "files/read", label: "Read", provider: "files" }]
+        } }; } }
+      };
+    `);
+    const core = await startCore({ home, log() {} });
+    try {
+      const { config, option } = await loadPlugin(target);
+      const describe = () => (config as ConfigHandle).describe(core.getRootCliToken(), "demo");
+      const { options } = await describe();
+      expect(options?.models).toEqual([{
+        value: { provider: "demo", model: "small" }, label: "Small",
+        efforts: ["low", "high"], supportsFast: true,
+      }]);
+      expect(options?.tools[0].provider).toBe("files");
+      expect(Object.isFrozen(options?.models[0].efforts)).toBe(true);
+      option.efforts.pop();
+      expect(options?.models[0].efforts).toEqual(["low", "high"]);
+      const valid = { ...option };
+      for (const invalid of [{ efforts: ["unknown"] }, { efforts: ["low", "low"] }, { efforts: "high" },
+        { supportsFast: 1 }, { provider: {} }]) {
+        Object.assign(option, valid, invalid);
+        await expect(describe()).rejects.toThrow("Cannot describe plugin configuration");
+      }
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
 test("manual atomic file replacement reloads live fields and invalid edits preserve the last good state", async () => {
   await withTempHome(async (home) => {
     const { core, target, path } = await setup(home);

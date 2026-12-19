@@ -1,4 +1,5 @@
 import type { ConfigRecord, ConfigValue, JsonSchema } from "./core.js";
+import type { ReasoningEffort } from "./shared.js";
 
 /** A proposed edit failed validation before it reached config.toml. The draft can be corrected and retried. */
 export class ConfigValidationError extends Error {
@@ -19,13 +20,19 @@ export interface ConfigOption {
   readonly label: string;
   readonly description?: string;
   readonly disabled?: boolean;
+  /** Provider ID for grouping model and tool choices with opaque values. */
+  readonly provider?: string;
+  /** Capabilities for a model control whose value is a base { provider, model } reference. */
+  readonly efforts?: readonly ReasoningEffort[];
+  readonly supportsFast?: boolean;
 }
 
 /** x-windline metadata on an individual top-level JSON Schema property. */
 export interface ConfigField {
   readonly editable?: boolean;
   readonly live?: boolean;
-  readonly control?: "duration" | "path" | "multiline" | "select" | "multiselect" | "json";
+  /** model selects one value. models and tools select arrays of option values. */
+  readonly control?: "duration" | "path" | "multiline" | "select" | "multiselect" | "model" | "models" | "tools" | "json";
   readonly options?: string;
   readonly group?: string;
   readonly unit?: string;

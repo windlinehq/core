@@ -104,6 +104,39 @@ side effects. Advertise actions in `describe` and implement them in
 `config.action` using committed values. Use `config.validate` to reject
 invalid combinations before a write or reload.
 
+### Model and tool pickers in 0.3.1
+
+Use `"x-windline": { "editable": true, "control": "model", "options": "modelRefs" }`
+on a field that selects one model. Return one choice per provider and model
+from `describe`. For a field that stores a `ModelRef`, advertise the available
+settings alongside the base value.
+
+```ts
+import type { ConfigDetails } from "@windline/sdk";
+
+const details = {
+  options: {
+    modelRefs: [{
+      label: "Example",
+      value: { provider: "demo", model: "example" },
+      efforts: ["low", "high"],
+      supportsFast: true,
+    }],
+    modelKeys: [{ provider: "demo", label: "Example", value: "demo/example" }],
+    toolNames: [{ provider: "files", label: "Read", value: "files/read" }],
+  },
+} satisfies ConfigDetails;
+```
+
+The client can add `effort` and `fast` to the chosen reference. Omit `effort`
+to use the provider default. A string-valued model field returns its option
+value unchanged and has no separate tuning controls.
+
+Use `control: "models"` or `control: "tools"` for arrays of selected values.
+Set the optional `provider` on each option to group entries without parsing IDs.
+Keep permissions and draft-dependent visibility in `describe`. The field schema
+still defines the stored value. Upgrade Core to pass the new metadata to clients.
+
 ## Titled interruptions
 
 The optional `agent@1` method `sendInterruption({ sessionId, title, content, delegation }, opts)` starts an untrusted internal turn and interrupts active work. It accepts the same streaming options and returns the same receipt as `sendMessage`. A provisioned trigger can supply `triggerContext` in place of a delegation. Use `interruptSession` for cancellation without a new turn.

@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual as isEqual } from "node:util";
-import { ConfigValidationError, configPermissions } from "@windline/sdk";
+import { ConfigValidationError, REASONING_EFFORTS, configPermissions } from "@windline/sdk";
 import type {
   ConfigAction,
   ConfigDescription,
@@ -200,9 +200,27 @@ function normalizeDetails(value: unknown): ConfigDetails {
           if (typeof item.description !== "string" || item.description.length > 2000) throw new NativeError("Invalid config option description.");
           option.description = item.description;
         }
-        if (item.disabled !== undefined) {
-          if (typeof item.disabled !== "boolean") throw new NativeError("Invalid config option disabled flag.");
-          option.disabled = item.disabled;
+        for (const flag of ["disabled", "supportsFast"]) {
+          const enabled = item[flag];
+          if (enabled === undefined) continue;
+          if (typeof enabled !== "boolean") throw new NativeError("Invalid config option flag.");
+          option[flag] = enabled;
+        }
+        const { provider, efforts } = item;
+        if (provider !== undefined) {
+          if (typeof provider !== "string" || !provider.trim() || provider.length > 500) {
+            throw new NativeError("Invalid config option provider.");
+          }
+          option.provider = provider;
+        }
+        if (efforts !== undefined) {
+          if (!arrayIsArray(efforts) || efforts.length > REASONING_EFFORTS.length) {
+            throw new NativeError("Invalid model efforts.");
+          }
+          const levels = copyJsonValue(efforts, new Set(), 0, { value: 0 });
+          if (!arrayIsArray(levels) || levels.some(level => !REASONING_EFFORTS.includes(level)) ||
+              new Set(levels).size !== levels.length) throw new NativeError("Invalid model efforts.");
+          option.efforts = levels;
         }
         copied.push(objectFreeze(option));
       }

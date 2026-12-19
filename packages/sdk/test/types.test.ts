@@ -7,6 +7,7 @@ import type {
   SendInterruptionInput,
   AuthScopeProvider,
   CallInfo,
+  ConfigField,
   ContextHandoff,
   ContextScopeProvider,
   DeliveryMode,
@@ -199,6 +200,11 @@ test("type-level contract assertions compile cleanly", () => {
 });
 
 test("config extensions describe options and actions without providing a scope", async () => {
+  const fields: ConfigField[] = [
+    { control: "model", options: "modelRefs" },
+    { control: "models", options: "modelKeys" },
+    { control: "tools", options: "toolNames" },
+  ];
   const plugin: PluginDefinition = {
     init(context) {
       const initial = context.config.get();
@@ -210,7 +216,12 @@ test("config extensions describe options and actions without providing a scope",
     config: {
       describe({ values }) {
         return {
-          options: { regions: [{ label: "West", value: { id: "west" } }] },
+          options: {
+            regions: [{ label: "West", value: { id: "west" } }],
+            modelRefs: [{ label: "Small", value: { provider: "demo", model: "small" }, efforts: ["low"], supportsFast: true }],
+            modelKeys: [{ provider: "demo", label: "Small", value: "demo/small" }],
+            toolNames: [{ provider: "files", label: "Read", value: "files/read" }],
+          },
           actions: [{ id: "connect", title: "Connect", disabled: !values.region }],
           displays: [{ title: "Status", text: "Offline" }],
         };
@@ -223,4 +234,5 @@ test("config extensions describe options and actions without providing a scope",
   const data = await plugin.config!.describe!({ values: { region: "west" }, userId: "alice" });
   expect(data.actions?.[0].disabled).toBe(false);
   expect(data.options?.regions[0].value).toEqual({ id: "west" });
+  for (const field of fields) expect(data.options?.[field.options!]).toHaveLength(1);
 });
