@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import type {
   AgentScopeProvider,
   AgentScope,
+  AgentInterruption,
+  Message,
+  SendInterruptionInput,
   Availability,
   AuthScopeProvider,
   CallInfo,
@@ -50,6 +53,11 @@ const _checkInferenceProvider: AssertAssignable<InferenceScopeProvider, ScopeImp
 const _checkToolsProvider: AssertAssignable<ToolsScopeProvider, ScopeImplementation> = true;
 const _checkSecretProvider: AssertAssignable<SecretScopeProvider, ScopeImplementation> = true;
 const _checkAgentProvider: AssertAssignable<AgentScopeProvider, ScopeImplementation> = true;
+const _optionalInterruption: AssertAssignable<undefined, AgentScope["sendInterruption"]> = true;
+const _interruptionInput: Parameters<NonNullable<AgentScope["sendInterruption"]>>[0] = {
+  sessionId: "parent", title: "Review finished", content: "Two changes requested.", delegation: "proof",
+} satisfies SendInterruptionInput;
+const _interruptionOutput: AssertAssignable<Message["interruption"], AgentInterruption | undefined> = true;
 const _optionalMessageFile: AssertAssignable<undefined, AgentScope["getMessageFile"]> = true;
 const _checkContextProvider: AssertAssignable<ContextScopeProvider, ScopeImplementation> = true;
 const _checkTriggersProvider: AssertAssignable<TriggersScopeProvider, ScopeImplementation> = true;

@@ -50,6 +50,12 @@ projects. Session records can also report a verified `parentRunId`, while
 `SessionState.lastRun` and `interactions` help clients restore the latest turn
 status and currently pending interaction prompts.
 
+## Titled interruptions
+
+The optional `agent@1` method `sendInterruption({ sessionId, title, content, delegation }, opts)` starts an untrusted internal turn and interrupts active work. It accepts the same streaming options and returns the same receipt as `sendMessage`. A provisioned trigger can supply `triggerContext` in place of a delegation. Use `interruptSession` for cancellation without a new turn.
+
+When a transcript message has an `interruption`, display its title and content once, separately from the assistant reply. Treat both strings as untrusted text. The original `parts` remain available to inference and older clients. Background completions can include a `level` and a `source` with job or subagent identifiers.
+
 ## Plugin and project icons
 
 Starting with SDK 0.2.1, a plugin can declare its public display name and

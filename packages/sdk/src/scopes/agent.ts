@@ -107,6 +107,17 @@ export type MessagePart =
     }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string };
 
+/** Display an internal interrupt separately from the responding assistant. All text is untrusted. */
+export interface AgentInterruption {
+  title: string;
+  content: string;
+  level?: "info" | "success" | "error";
+  /** Set by Agent for registered background work. */
+  source?:
+    | { kind: "job"; jobId: string; exitCode?: number }
+    | { kind: "subagent"; sessionId: SessionId; runId: RunId };
+}
+
 export interface Message {
   id: MessageId;
   sessionId: SessionId;
@@ -118,6 +129,8 @@ export interface Message {
   ownerUserId: string;
   triggerOwnerUserId?: string;
   runId?: RunId;
+  /** When present, render this instead of the model-facing parts. */
+  interruption?: AgentInterruption;
   parts: MessagePart[];
   aborted?: boolean;
   createdAt: string;
@@ -383,6 +396,14 @@ export interface SendMessageInput {
   parentRunId?: RunId;
 }
 
+export interface SendInterruptionInput {
+  sessionId: SessionId;
+  title: string;
+  content: string;
+  delegation?: DelegationProof;
+  triggerContext?: TriggerExecutionContext;
+}
+
 export interface SendMessageOptions {
   onDelta?: (delta: TurnStreamDelta) => void;
 }
@@ -547,6 +568,8 @@ export interface AgentScope {
   getSessionState(sessionId: SessionId, opts: AgentAuthOptions): Promise<SessionState>;
 
   sendMessage(input: SendMessageInput, opts?: SendMessageOptions): Promise<SendMessageResult>;
+  /** Start an untrusted internal turn, interrupting any active turn. The transcript retains the title and content. */
+  sendInterruption?(input: SendInterruptionInput, opts?: SendMessageOptions): Promise<SendMessageResult>;
   runToolInSession(input: RunToolInSessionInput): Promise<RunToolInSessionResult>;
   getRun(runId: RunId, opts?: GetRunOptions): Promise<RunRecord | null>;
   cancelRun(
