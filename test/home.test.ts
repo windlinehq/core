@@ -102,12 +102,14 @@ test("creates a plugin data directory and preserves its contents on repeat calls
   await withTempDir(async (home) => {
     const data = await ensurePluginDataDir(home, "example-plugin");
     expect(data).toBe(join(home, "data", "example-plugin"));
-    expect(await readdir(data)).toEqual([]);
+    const stamp = join(data, ".windline-created");
+    const created = await readFile(stamp, "utf8");
+    expect(new Date(created).toISOString()).toBe(created);
 
     const state = join(data, "state.txt");
     await writeFile(state, "example state\n");
     expect(await ensurePluginDataDir(home, "example-plugin")).toBe(data);
-    expect(await readdir(data)).toEqual(["state.txt"]);
+    expect(await readFile(stamp, "utf8")).toBe(created);
     expect(await readFile(state, "utf8")).toBe("example state\n");
   });
 });
@@ -131,4 +133,12 @@ test("source has no reference to the old install path", async () => {
       expect(await readFile(join(entry.parentPath, entry.name), "utf8")).not.toContain(oldPath);
     }
   }
+});
+
+test("older empty plugin directories remain unmarked", async () => {
+  await withTempDir(async home => {
+    await mkdir(pluginDataDir(home, "legacy"), { recursive: true });
+    const legacy = await ensurePluginDataDir(home, "legacy");
+    expect(await readdir(legacy)).toEqual([]);
+  });
 });

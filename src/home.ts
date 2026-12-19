@@ -34,7 +34,12 @@ export function pluginDataDir(home: string, pluginName: string): string {
 
 export async function ensurePluginDataDir(home: string, pluginName: string): Promise<string> {
   const directory = pluginDataDir(home, pluginName);
-  await mkdir(directory, { recursive: true });
+  const created = await mkdir(directory, { recursive: true });
   if (!(await lstat(directory)).isDirectory()) throw new Error("Expected a plugin data directory.");
+  // An empty directory may belong to an older install. Stamp only creation,
+  // never an upgrade, so plugins can preserve prior defaults across restarts.
+  if (created) {
+    await writeFile(join(directory, ".windline-created"), new Date().toISOString(), { flag: "wx", mode: 0o600 });
+  }
   return directory;
 }

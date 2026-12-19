@@ -97,6 +97,7 @@ Core emits three built-in lifecycle events with payload `{ plugin, scopes, sever
 Core and the CLI own a single `config.toml` at the Windline home root.
 
 - Each top-level TOML table is one plugin's config slice, handed to that plugin as a deep-frozen copy.
+- Core records the creation time of each new plugin data directory in `.windline-created`. Existing directories remain unchanged. Plugins can distinguish an empty legacy directory from a new one when choosing defaults.
 - Each plugin may declare a JSON Schema 2020-12 schema in `manifest.config`. Core validates each plugin's slice at boot (rejecting that plugin on failure) and during `windline config validate`.
 - Declared schemas are readable through `core.schemas()` and `windline schema`.
 

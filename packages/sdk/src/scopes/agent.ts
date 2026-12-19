@@ -27,6 +27,7 @@ export type InteractionId = string;
 export interface Project {
   id: ProjectId;
   name: string;
+  /** Absolute default working directory on the Windline host. Plugins define their own access policies. */
   workspaceDir: string;
   defaultModel?: ModelRef;
   metadata?: Record<string, unknown>;
@@ -271,6 +272,7 @@ export interface AgentAuthOptions {
 
 export interface CreateProjectInput {
   name: string;
+  /** Absolute default working directory on the Windline host. Plugins define their own access policies. */
   workspaceDir: string;
   defaultModel?: ModelRef;
   metadata?: Record<string, unknown>;
