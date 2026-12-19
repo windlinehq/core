@@ -146,9 +146,47 @@ test("client discovery keeps token budgets and secret references but omits priva
     try {
       const api: ConfigHandle = (await loadPlugin(plugin)).config;
       const token = core.getRootCliToken();
+      await expect(api.list("invalid-token")).rejects.toThrow(/denied/i);
       expect(await api.list(token)).toEqual(["demo"]);
       const description = await api.describe(token, "demo");
       expect(Object.keys(description.schema.properties ?? {}).sort()).toEqual(["apiKeySecret", "bytesPerToken", "handoffTokenCap"]);
+    } finally {
+      await core.stop();
+    }
+  });
+});
+
+test("write-only action inputs retain private validation constraints without exposing their values", async () => {
+  await withTempHome(async home => {
+    const plugin = await writePlugin(home, "demo", {}, `
+      export let api, calls = 0;
+      export default {
+        init(ctx) { api = ctx.config; },
+        config: {
+          describe() {
+            return { actions: [{ id: "connect", title: "Connect", input: {
+              type: "object", required: ["key"],
+              properties: { key: { type: "string", writeOnly: true, enum: ["test-canary"], examples: ["test-canary"] } }
+            }}] };
+          },
+          action() { calls++; }
+        }
+      };
+    `);
+    const core = await startCore({ home });
+    try {
+      const target = await loadPlugin(plugin);
+      const api: ConfigHandle = target.api;
+      const token = core.getRootCliToken();
+      expect(await api.list(token)).toEqual(["demo"]);
+      const description = await api.describe(token, "demo");
+      expect(JSON.stringify(description)).not.toContain("test-canary");
+      await expect(api.action(token, "demo", description.revision, "connect", { key: "wrong" })).rejects.toThrow();
+      expect(target.calls).toBe(0);
+      const updated = await api.action(token, "demo", description.revision, "connect", { key: "test-canary" });
+      expect(target.calls).toBe(1);
+      expect(JSON.stringify(updated)).not.toContain("test-canary");
+      expect(await readFile(join(home, "config.toml"), "utf8")).toBe("");
     } finally {
       await core.stop();
     }
