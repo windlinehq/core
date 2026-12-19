@@ -99,6 +99,8 @@ export interface ConfigHandle {
   invalidate(): void;
   /** Client API. Core checks the user's token and the bound calling plugin. */
   list(token: string): Promise<string[]>;
+  /** Include schema titles without running dynamic descriptions or loading values. */
+  list(token: string, options: { includeTitles: true }): Promise<Pick<ConfigDescription, "plugin" | "title">[]>;
   describe(token: string, plugin: string, draft?: ConfigPatch): Promise<ConfigDescription>;
   patch(token: string, plugin: string, revision: number, patch: ConfigPatch): Promise<ConfigDescription>;
   action(token: string, plugin: string, revision: number, id: string, input?: ConfigRecord, confirmed?: boolean): Promise<ConfigDescription>;

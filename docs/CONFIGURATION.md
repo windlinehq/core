@@ -130,6 +130,10 @@ const saved = await context.config.patch(userToken, "example-plugin", descriptio
 ```
 
 `list` returns accessible plugins with editable fields or runtime descriptions.
+Use `list(userToken, { includeTitles: true })` to get each plugin ID and its
+schema title for navigation without loading values or calling dynamic descriptions.
+The title defaults to the plugin ID when the schema omits it.
+
 Supplying a draft to `describe` previews dependent options and displays. The
 returned `values` still reflect the file. Keep the original revision until
 the user saves or discards their changes. In a patch, omitted keys stay

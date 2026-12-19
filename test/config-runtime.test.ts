@@ -106,6 +106,7 @@ test("Core exposes only editable schema values and separates live from restart c
       const token = core.getRootCliToken();
       const listed = await api.list(token);
       expect(listed).toEqual(["demo"]);
+      expect(await api.list(token, { includeTitles: true })).toEqual([{ plugin: "demo", title: "Demo settings" }]);
 
       const description = await api.describe(token, "demo");
       expect(description.schema.properties).toEqual({
@@ -202,6 +203,7 @@ test("config API checks user and calling principal permissions and gates actions
 
       const caller = core.permissions.createUser("caller");
       core.permissions.attachPrincipal("plugin:client", caller.id);
+      expect(await api.list(rootToken, { includeTitles: true })).toEqual([]);
       await expect(api.describe(rootToken, "demo")).rejects.toThrow(/permission denied/i);
       core.permissions.grantUserPermission(caller.id, configPermissions.read("demo"));
       core.permissions.grantUserPermission(caller.id, configPermissions.write("demo"));

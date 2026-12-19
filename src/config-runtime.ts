@@ -485,12 +485,17 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     throw new NativeError("Config changed while describing it. Reload and retry.");
   }
 
+  function configHeading(plugin: ConfigPlugin) {
+    return {
+      plugin: plugin.name,
+      title: typeof plugin.schema?.title === "string" ? plugin.schema.title : plugin.name,
+    };
+  }
+
   function description(plugin: ConfigPlugin, details: ConfigDetails, writable: boolean): ConfigDescription {
     const schema = publicEditableConfigSchema(plugin.schema);
-    const rootTitle = typeof plugin.schema?.title === "string" ? plugin.schema.title : plugin.name;
     return objectFreeze({
-      plugin: plugin.name,
-      title: rootTitle,
+      ...configHeading(plugin),
       revision: plugin.revision,
       schema,
       values: editableConfigValues(plugin.schema, plugin.stored),
@@ -654,7 +659,8 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
           await notifyInvalidations(plugin.name);
         }).catch(() => {});
       },
-      list: async (token: string) => {
+      list: async (token: string, query?: { includeTitles: true }) => {
+        const includeTitles = query?.includeTitles === true;
         ensureRunning(plugin);
         if (typeof token !== "string" || !token) throw new NativeError("Permission denied.");
         try { options.tokens.verify(token); } catch { throw new NativeError("Permission denied."); }
@@ -666,7 +672,8 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
             names.push(target.name);
           } catch {}
         }
-        return names.sort();
+        names.sort();
+        return includeTitles ? names.map(name => configHeading(plugins.get(name)!)) : names;
       },
       describe: (token: string, name: string, draft?: ConfigPatch) => makeDescription(plugin, token, name, draft),
       patch: (token: string, name: string, revision: number, patchValue: ConfigPatch) => patch(plugin, token, name, revision, patchValue),
