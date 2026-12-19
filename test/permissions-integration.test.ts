@@ -511,7 +511,7 @@ async function writeConfigPlugins(home: string) {
     export let initialized = false;
     export let config;
     export default {
-      init(context) { initialized = true; config = context.config; },
+      init(context) { initialized = true; config = context.config.get(); },
       scopes: { "configured@1": { ping() {} } },
     };
   `);
@@ -560,7 +560,7 @@ for (const { label, slice, key } of [
         const dependentModule = await loadPlugin(join(home, "plugins", "dependent"));
         expect(rejectedModule.initialized).toBe(false);
         expect(dependentModule.context).toBeUndefined();
-        expect((await pluginContext(join(home, "plugins", "healthy"))).config).toEqual({ endpoint: "local" });
+        expect((await pluginContext(join(home, "plugins", "healthy"))).config.get()).toEqual({ endpoint: "local" });
       });
       const result = await cli(home, "config", "validate");
       expect(result.code).toBe(1);

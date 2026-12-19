@@ -93,7 +93,7 @@ async function configField(prompts: Prompts, home: string, field: Field, [, acti
     : Object.keys(findConfigSlice(config, plugin) ?? {});
   const bare = (key: string) => /^[A-Za-z0-9_-]+$/.test(key);
   const choices = keys.filter(bare);
-  if (action === "unset") return choose(prompts, label, choices, "No matching settings. Try windline config show.");
+  if (action === "unset") return choose(prompts, label, choices, "No matching config keys. Try windline config show.");
   if (choices.length) {
     const selected = await prompts.select(label, [
       ...choices.map(value => ({ value })), { value: "", label: "Enter a new name" },

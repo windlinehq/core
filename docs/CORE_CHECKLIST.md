@@ -32,7 +32,7 @@ and the core permissions SQLite database in the Windline data directory.
 ## 3. Scope registry and multi-provider addressing
 
 - [x] Build the scope registry keyed by exact scope name and version (`agent@1`).
-- [x] Read scope metadata and cardinality from `@windline/sdk` (`agent@1`, `context@1`, `triggers@1` single; `auth@1`, `inference@1`, `tools@1`, `secret@1`, `settings@1` multiple; unlisted scopes default to single).
+- [x] Read scope metadata and cardinality from `@windline/sdk` (`agent@1`, `context@1`, `triggers@1` single; `auth@1`, `inference@1`, `tools@1`, `secret@1` multiple; unlisted scopes default to single).
 - [x] Reject conflicting providers for single-provider scopes before any import or init, while allowing multiple active providers for multi-provider scopes.
 - [x] Wire consumers to providers for single-provider scopes (`context.scope(ref).call(...)`) and named multi-provider addressing (`context.scopes.providers(ref)` stably sorted by name and `context.scopes.call(ref, providerName, method, ...args)`).
 - [x] Reject calling a multi-provider scope without a provider name or calling an unstarted provider.
@@ -64,9 +64,11 @@ and the core permissions SQLite database in the Windline data directory.
 
 ## 7. Config (`config.toml`), schema validation, and logger
 
-- [x] Own one `config.toml` per home and hand each plugin a deep-frozen copy of only its slice.
-- [x] Validate plugin config slices against declared JSON Schema 2020-12 schemas at boot and in `windline config validate`.
-- [x] Expose declared config schemas through `core.schemas()` and `windline schema`.
+- [x] Own one `config.toml` per home and provide each plugin a deep-frozen active snapshot through `context.config.get()`.
+- [x] Watch the home directory for manual and CLI edits, support atomic replacement, keep the last accepted config after invalid edits, and distinguish live values from pending restart values.
+- [x] Validate plugin config slices against declared JSON Schema 2020-12 schemas and `PluginDefinition.config.validate` at boot, commit, and reload.
+- [x] Expose only editable fields and values to token-checked clients. Keep full manifest schemas available to operators.
+- [x] Serialize commits and revisions, validate action inputs, require advertised actions and confirmation, and clear config listeners on unload or stop.
 - [x] Provide a bound plugin logger that escapes control characters.
 
 ## 8. Users, groups, permissions, tokens, and signed delegations

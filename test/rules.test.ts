@@ -157,8 +157,8 @@ test("config slices are isolated by plugin", async () => {
     const first = await writePlugin(home, "first", {}, saveContext);
     const second = await writePlugin(home, "second", {}, saveContext);
     const core = await startCore({ home });
-    const firstConfig = (await loadPlugin(first)).context.config;
-    const secondConfig = (await loadPlugin(second)).context.config;
+    const firstConfig = (await loadPlugin(first)).context.config.get();
+    const secondConfig = (await loadPlugin(second)).context.config.get();
     expect(firstConfig).toEqual({ settings: { mode: "first" } });
     expect(secondConfig).toEqual({ settings: { mode: "second" } });
     expect(firstConfig.settings).not.toBe(secondConfig.settings);
@@ -183,7 +183,7 @@ test("parallel starts keep data, config, and registries in their own homes", asy
             scopes: { "${ref}": {} },
             async init(value) {
               context = value;
-              await writeFile(join(context.dataDir, "state.txt"), context.config.value);
+              await writeFile(join(context.dataDir, "state.txt"), context.config.get().value);
             },
           };
         `);
@@ -195,7 +195,7 @@ test("parallel starts keep data, config, and registries in their own homes", asy
         const dataDir = join(homes[index], "data", "example");
         expect(core.rejected).toEqual([]);
         expect(context.dataDir).toBe(dataDir);
-        expect(context.config).toEqual({ value: refs[index] });
+        expect(context.config.get()).toEqual({ value: refs[index] });
         expect(await readFile(join(dataDir, "state.txt"), "utf8")).toBe(refs[index]);
         expect(core.listScopes()).toEqual([{ ref: refs[index], providers: ["example"], consumers: [] }]);
       }

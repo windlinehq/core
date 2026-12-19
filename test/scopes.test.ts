@@ -69,7 +69,6 @@ test("exports an immutable SDK scope catalog", () => {
     { name: "inference", version: 1, cardinality: "multiple" },
     { name: "tools", version: 1, cardinality: "multiple" },
     { name: "secret", version: 1, cardinality: "multiple" },
-    { name: "settings", version: 1, cardinality: "multiple" },
   ]);
 });
 

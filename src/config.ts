@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConfigRecord } from "@windline/sdk";
 import { errorMessage } from "./errors";
@@ -29,22 +30,27 @@ const timeFormats = temporal
 
 export async function readConfig(home: string): Promise<object> {
   const path = join(home, "config.toml");
-  let size: number;
+  let file: Awaited<ReturnType<typeof open>>;
   try {
-    size = (await stat(path)).size;
+    const entry = await lstat(path);
+    if (!entry.isFile()) throw new NativeError("Expected config.toml to be a regular file.");
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
+    if (error instanceof NativeError && error.message === "Expected config.toml to be a regular file.") throw error;
     throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
   }
-  if (size > MAX_CONFIG_BYTES) {
-    throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
-  }
-  let bytes: Buffer;
   try {
-    bytes = await readFile(path);
+    const info = await file.stat();
+    if (!info.isFile()) throw new NativeError("Expected config.toml to be a regular file.");
+    if (info.size > MAX_CONFIG_BYTES) throw new NativeError("Invalid config.toml. File exceeds the 1 MiB limit.");
+    return parseConfig(await file.readFile());
   } catch (error) {
+    if (error instanceof NativeError && error.message.startsWith("Invalid config.toml.")) throw error;
+    if (error instanceof NativeError && error.message === "Expected config.toml to be a regular file.") throw error;
     throw new NativeError(`Cannot read config.toml. ${errorMessage(error)}`);
+  } finally {
+    await file.close();
   }
-  return parseConfig(bytes);
 }
 
 export function parseConfig(bytes: Buffer): object {

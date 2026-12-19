@@ -81,24 +81,18 @@ returns the resolved `home`, `dbPath`, started `plugins`, `rejected`,
 
 ## Config and logger
 
-Core and the CLI own the home root's `config.toml`. Core creates the file empty
-if missing, then reads it once at startup with `Bun.TOML.parse`. For example,
-`[example-plugin]` starts the table for `example-plugin`. An empty file supplies
-no slices. Core skips top-level values that are not tables and tables for
-plugins that are not installed. Files over 1 MiB are rejected before parsing.
-A parse error stops startup before plugin imports or `init`.
+Core and the CLI own the home root's `config.toml`. Each top-level TOML table
+is a plugin's config slice. Core reads the file at startup and watches the home
+directory for edits, including atomic replacements. A plugin reads its current
+deep-frozen active values with `context.config.get()`. TOML dates and times are
+copied as ISO strings. See [Plugin configuration](CONFIGURATION.md) for live
+reload, editable schema fields, permissions, validation, and dynamic actions.
 
-`context.config` is a deep frozen copy of the plugin's table, or an empty frozen
-record if there is no table for that plugin. Records have no prototype. Frozen
-arrays retain their usual methods. TOML dates and times are copied as ISO
-strings. Each plugin gets only its own slice. Restart core to read file changes.
-
-When a plugin manifest declares `config`, core validates the plugin's slice
-against that JSON Schema 2020-12 schema before calling `init`. A malformed
-slice rejects that plugin with an error naming the plugin and offending path,
-while other valid plugins continue starting. `core.schemas()` returns a deep
-frozen copy of the current started plugins' declared schemas, keyed by plugin
-name.
+When a plugin manifest declares `config`, Core validates its slice against that
+JSON Schema 2020-12 schema before calling `init`. A malformed slice rejects
+that plugin while other valid plugins continue starting. `core.schemas()` and
+`windline schema` expose complete manifest schemas to the operator. The
+token-checked client API returns only editable fields and their definitions.
 
 `context.log(message)` accepts a string and calls the configured log function
 with one line in the form `plugin <name>: <message>`. Core binds the name when
@@ -120,7 +114,7 @@ The SDK exports a read-only `scopes` catalog. Each entry has `name`, `version`,
 and `cardinality`:
 
 - Single-provider (`"single"`): `agent@1`, `context@1`, `triggers@1`.
-- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`, `settings@1`.
+- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`.
 
 An unlisted scope name defaults to `"single"`. Cardinality applies to the scope
 name across versions. One plugin can provide `agent@1` and `agent@2`. If two
@@ -161,15 +155,6 @@ checks refs and implementations after import and before `init`.
 
 Core stamps every scope call with a frozen null-prototype `CallInfo` object
 `{ caller }` as the first argument to the provider method.
-
-`settings@1` defines methods for opening, refreshing, editing, saving,
-discarding, invoking actions, and closing a provider-owned settings session.
-Providers own validation, persistence, access checks, and their settings tree.
-See [Settings scope](SETTINGS.md) for the method contract, permissions, and
-event declaration. The SDK exports `SETTINGS_EVENT_SCHEMAS` and
-`SETTINGS_EDITABLE_FIELDS`; merge both maps into a provider definition's
-`eventSchemas` and `editableFields` fields. A `settings@1:Changed` event has an
-empty payload and is only a hint for clients to refresh.
 
 ## Events and hooks
 

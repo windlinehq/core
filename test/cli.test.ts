@@ -180,7 +180,7 @@ test("replaces only the value and core reads it at startup", async () => {
     const original = await lstat(path);
     const plugin = await writePlugin(home, "ready", {}, `
       export let config;
-      export default { init(context) { config = context.config; } };
+      export default { init(context) { config = context.config.get(); } };
     `);
     expect((await invokeCli(["config", "set", "ready", "enabled", ' "a#b"\t'], { home })).code).toBe(0);
     expect(await readFile(path)).toEqual(Buffer.from(beforeValue + '"a#b"' + afterValue));

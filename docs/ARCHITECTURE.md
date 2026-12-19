@@ -96,10 +96,11 @@ Core emits three built-in lifecycle events with payload `{ plugin, scopes, sever
 
 Core and the CLI own a single `config.toml` at the Windline home root.
 
-- Each top-level TOML table is one plugin's config slice, handed to that plugin as a deep-frozen copy.
+- Each top-level TOML table is one plugin's config slice. Plugins read an immutable active snapshot through `context.config.get()`.
+- Core watches the home directory for edits and validates file changes before accepting them. Fields marked `x-windline.live: true` update active state immediately; other changed editable fields remain pending restart.
+- Each plugin may declare a JSON Schema 2020-12 schema in `manifest.config`. Operators can inspect complete schemas with `core.schemas()` and `windline schema`. The token-checked config API exposes only fields explicitly marked `x-windline.editable: true`.
+- `PluginDefinition.config` can validate candidate values, provide dynamic descriptions and options, and implement advertised actions. See [Plugin configuration](CONFIGURATION.md).
 - Core records the creation time of each new plugin data directory in `.windline-created`. Existing directories remain unchanged. Plugins can distinguish an empty legacy directory from a new one when choosing defaults.
-- Each plugin may declare a JSON Schema 2020-12 schema in `manifest.config`. Core validates each plugin's slice at boot (rejecting that plugin on failure) and during `windline config validate`.
-- Declared schemas are readable through `core.schemas()` and `windline schema`.
 
 ### Logger
 
@@ -130,7 +131,7 @@ Old versions are supported through an **adapter pattern**:
 Scope metadata in `@windline/sdk` declares each scope's cardinality:
 
 - Single-provider (`"single"`): `agent@1`, `context@1`, `triggers@1`. Scopes not listed in the catalog also default to `"single"`. If two plugins provide the same single-provider scope (at any version), boot fails naming both plugins before any import or init.
-- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`, `settings@1`. Multiple providers may run side by side.
+- Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`. Multiple providers may run side by side.
 
 Consumers call single-provider scopes through `context.scope(ref).call(method, ...args)` and address multi-provider scopes through `context.scopes.providers(ref)` (stably sorted by plugin name) and `context.scopes.call(ref, providerName, method, ...args)`. Calling a multi-provider scope without a provider name fails with an error. Both handles support `.as(suffix)` for nested caller principals.
 
@@ -333,7 +334,7 @@ What this means in practice:
 The web UI is **optional** and is itself a plugin. Exposure follows one pattern: the browser talks over a websocket to the UI plugin, which fetches data through scopes and responds. There is no HTTP in core.
 
 - A UI plugin calls the **agent scope** (for example `agent.sendMessage`). It never writes into storage that core owns.
-- Settings forms are generated from each plugin's **config schema** (see [Config](#config)).
+- Settings forms use each plugin's **editable config schema** (see [Plugin configuration](CONFIGURATION.md)).
 
 ## 11. Install and filesystem layout
 

@@ -25,10 +25,10 @@ test("creates a missing config.toml and gives plugins empty frozen records", asy
     expect(core.rejected).toEqual([]);
     expect(await readFile(join(home, "config.toml"))).toHaveLength(0);
     const { config } = (await loadPlugin(first)).context;
-    expect(config).toEqual({});
-    expect(Object.getPrototypeOf(config)).toBeNull();
-    expect(Object.isFrozen(config)).toBe(true);
-    expect(config).not.toBe((await loadPlugin(second)).context.config);
+    expect(config.get()).toEqual({});
+    expect(Object.getPrototypeOf(config.get())).toBeNull();
+    expect(Object.isFrozen(config.get())).toBe(true);
+    expect(config.get()).not.toBe((await loadPlugin(second)).context.config.get());
     await core.stop();
   });
 });
@@ -39,7 +39,7 @@ test("copies each slice, preserves the file bytes, and ignores other top-level v
       export let config;
       export const mutationErrors = [];
       export default { init(context) {
-        config = context.config;
+        config = context.config.get();
         for (const change of [
           () => { config.nested = {}; },
           () => { config.nested.level = 9; },
@@ -103,15 +103,15 @@ test("copies each slice, preserves the file bytes, and ignores other top-level v
     for (const value of [config, config.nested, config.nested.items, config.nested.items[0]]) {
       expect(Object.isFrozen(value)).toBe(true);
     }
-    expect((await loadPlugin(second)).context.config).toEqual({
+    expect((await loadPlugin(second)).context.config.get()).toEqual({
       flags: [true, false],
       dates: ["2000-01-02", "03:04:05", "2000-01-02T03:04:05", "2000-01-02T03:04:05Z"],
     });
     for (const directory of [scalar, array, date]) {
-      expect((await loadPlugin(directory)).context.config).toEqual({});
+      expect((await loadPlugin(directory)).context.config.get()).toEqual({});
     }
-    expect((await loadPlugin(constructor)).context.config.value).toBe("constructor");
-    expect((await loadPlugin(toString)).context.config.value).toBe("toString");
+    expect((await loadPlugin(constructor)).context.config.get().value).toBe("constructor");
+    expect((await loadPlugin(toString)).context.config.get().value).toBe("toString");
     expect(await readFile(path)).toEqual(contents);
 
     await core.stop();
@@ -137,12 +137,12 @@ test("uses the same config read for every init and reads edits on restart", asyn
     const second = await writePlugin(home, "second", {}, saveContext);
     const core = await startCore({ home });
     expect(core.rejected).toEqual([]);
-    expect((await loadPlugin(second)).context.config.value).toBe("original");
+    expect((await loadPlugin(second)).context.config.get().value).toBe("original");
     await core.stop();
 
     const restarted = await startCore({ home });
     expect(restarted.rejected).toEqual([]);
-    expect((await loadPlugin(second)).context.config.value).toBe("edited");
+    expect((await loadPlugin(second)).context.config.get().value).toBe("edited");
     await restarted.stop();
   });
 });
@@ -161,7 +161,7 @@ test("copies own data with captured builtins and gives records no prototype", as
         [Object.keys, Object.getPrototypeOf, Object.getOwnPropertyDescriptor,
           Object.create, Object.defineProperty, Object.freeze, Array.isArray, JSON.stringify] = originals;
       }
-      export default { init(context) { restore(); config = context.config; } };
+      export default { init(context) { restore(); config = context.config.get(); } };
     `);
     const second = await writePlugin(home, "__proto__", {}, saveContext);
     await writeFile(join(home, "config.toml"), `
@@ -190,7 +190,7 @@ test("copies own data with captured builtins and gives records no prototype", as
       expect(Object.getPrototypeOf(record)).toBeNull();
       expect(Reflect.setPrototypeOf(record, { private: "changed" })).toBe(false);
     }
-    expect((await loadPlugin(second)).context.config.private).toBe("other");
+    expect((await loadPlugin(second)).context.config.get().private).toBe("other");
     await core.stop();
   });
 });
@@ -220,7 +220,7 @@ test("accepts a BOM and rejects invalid UTF-8 before importing plugins", async (
     await writeFile(path, Buffer.from("\uFEFF[bom]\nvalue = 1\n"));
 
     const core = await startCore({ home });
-    expect((await loadPlugin(bom)).context.config.value).toBe(1);
+    expect((await loadPlugin(bom)).context.config.get().value).toBe(1);
     await core.stop();
 
     const invalid = await writePlugin(home, "invalid", {}, `

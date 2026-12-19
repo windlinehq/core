@@ -25,7 +25,7 @@ function providerSource(ref: ScopeRef, name: string) {
 
 test("two providers of each multi-provider scope start together", async () => {
   await withTempHome(async (home) => {
-    const refs = ["auth@1", "inference@1", "tools@1", "secret@1", "settings@1"] as const;
+    const refs = ["auth@1", "inference@1", "tools@1", "secret@1"] as const;
     const names = [];
     for (const ref of refs) {
       for (const suffix of ["first", "second"]) {

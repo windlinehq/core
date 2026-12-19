@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { INFERENCE_ERROR_CODES } from "@windline/sdk";
 import type {
+  ConfigExtension,
   ConfigRecord,
   LifecycleSeverity,
   PluginContext,
@@ -11,6 +12,7 @@ import type {
   ScopeRef,
 } from "@windline/sdk";
 import { configSlice, copyConfigRecord, readConfig } from "./config";
+import { createConfigRuntime } from "./config-runtime";
 import { errorMessage } from "./errors";
 import { createEventBus, readEditableFields, readEventHooks, readEventSchemas } from "./events";
 import { ensureHome, ensurePluginDataDir, resolveHome } from "./home";
@@ -22,7 +24,6 @@ import {
   createPluginTokensHandle,
 } from "./permissions-api";
 import { openPermissionsStore, ROOT_USER_ID } from "./permissions-store";
-import { validateJsonSchema } from "./schema";
 import { checkScopeCardinality, createScopeRegistry, readScopeImplementations } from "./scopes";
 import { createTokenManager } from "./tokens";
 
@@ -54,7 +55,9 @@ const objectCreate = Object.create;
 const objectFreeze = Object.freeze;
 const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const objectHasOwn = Object.hasOwn;
+const arrayIsArray = Array.isArray;
 const reflectApply = Reflect.apply;
+const reflectOwnKeys = Reflect.ownKeys;
 const arrayReverse = Array.prototype.reverse;
 const mapForEach = Map.prototype.forEach;
 const numberToString = Number.prototype.toString;
@@ -91,6 +94,37 @@ function readOptionalMethod<K extends "unload" | "run">(
     }
   }
   throw new NativeError(`The ${field} field must be a function.`);
+}
+
+function readConfigExtension(definition: PluginDefinition): ConfigExtension | undefined {
+  const property = objectGetOwnPropertyDescriptor(definition, "config");
+  if (!property) return undefined;
+  if (!objectHasOwn(property, "value")) throw new NativeError("The config field must be an object.");
+  if (property.value === undefined) return undefined;
+  if (typeof property.value !== "object" || property.value === null || arrayIsArray(property.value)) {
+    throw new NativeError("The config field must be an object.");
+  }
+  const source = property.value as object;
+  const result: Record<string, unknown> = objectCreate(null);
+  const fields = ["validate", "describe", "action"] as const;
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i];
+    const descriptor = objectGetOwnPropertyDescriptor(source, field);
+    if (!descriptor) continue;
+    if (!objectHasOwn(descriptor, "value")) throw new NativeError(`Config ${field} must be a function.`);
+    const method = descriptor.value;
+    if (method === undefined) continue;
+    if (typeof method !== "function") throw new NativeError(`Config ${field} must be a function.`);
+    result[field] = (...args: unknown[]) => reflectApply(method, source, args);
+  }
+  const keys = reflectOwnKeys(source);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (typeof key !== "string" || (key !== "validate" && key !== "describe" && key !== "action")) {
+      throw new NativeError(`Unexpected config extension field ${jsonStringify(String(key))}.`);
+    }
+  }
+  return objectFreeze(result) as ConfigExtension;
 }
 
 export async function startCore(options: StartCoreOptions = {}) {
@@ -156,6 +190,7 @@ export async function startCore(options: StartCoreOptions = {}) {
     store.close();
     throw error;
   }
+  const configRuntime = createConfigRuntime({ home, initial: config, store, tokens, checkRunning, log: logSafely });
 
   function severityForActivePlugin(name: string, provides: readonly ScopeRef[]): LifecycleSeverity {
     for (let i = 0; i < provides.length; i++) {
@@ -273,6 +308,7 @@ export async function startCore(options: StartCoreOptions = {}) {
     let inactive: string | undefined;
     let eventSchemaKeys: string[] = [];
     let editableFieldKeys: string[] = [];
+    let configUnregister: (() => void) | undefined;
     function checkActive() {
       checkRunning();
       if (inactive !== undefined) throw new NativeError(inactive);
@@ -281,6 +317,8 @@ export async function startCore(options: StartCoreOptions = {}) {
     function deactivate(message: string) {
       inactive = message;
       emitter.unregister(manifest.hooks, eventSchemaKeys, editableFieldKeys);
+      configUnregister?.();
+      configUnregister = undefined;
     }
     try {
       const { default: definition } = await import(pathToFileURL(entryPath).href) as { default?: PluginDefinition };
@@ -288,6 +326,7 @@ export async function startCore(options: StartCoreOptions = {}) {
         throw new Error("Entry module must default export an object with an init function.");
       }
       const implementations = readScopeImplementations(manifest.provides, definition.scopes);
+      const configExtension = readConfigExtension(definition);
       const hooks = readEventHooks(manifest.hooks, definition);
       const eventSchemas = readEventSchemas(manifest.provides, definition);
       eventSchemaKeys = eventSchemas.map(({ key }) => key);
@@ -298,12 +337,15 @@ export async function startCore(options: StartCoreOptions = {}) {
       const dependencies = new Set([...manifest.require, ...manifest.want]);
       const missingWantedScopes = manifest.want.filter((scope) => !registry.hasProvider(scope));
       const slice = configSlice(config, name);
-      if (manifest.config !== undefined) {
-        const result = validateJsonSchema(manifest.config, slice);
-        if (!result.valid) {
-          throw new NativeError(`Invalid config for plugin ${jsonStringify(name)}. ${result.message ?? "Validation failed."}`);
-        }
-      }
+      await configRuntime.validateInitial(name, manifest.config, configExtension, slice);
+      const configRegistration = configRuntime.registerPlugin({
+        name,
+        principal,
+        schema: manifest.config,
+        extension: configExtension,
+        checkActive,
+      });
+      configUnregister = configRegistration.unregister;
       const scopesApi = registry.scopesHandle(principal, dependencies, checkActive, name);
       const permissionsApi = createPluginPermissionsHandle({
         store,
@@ -324,7 +366,7 @@ export async function startCore(options: StartCoreOptions = {}) {
         name,
         dataDir,
         missingWantedScopes,
-        config: slice,
+        config: configRegistration.handle,
         scopes: scopesApi,
         pluginMetadata(pluginName) {
           checkActive();
@@ -347,6 +389,7 @@ export async function startCore(options: StartCoreOptions = {}) {
         },
       };
       await definition.init(context);
+      configRegistration.started();
       registry.register(name, implementations, dependencies);
       emitter.start(hooks, eventSchemas, editableFields);
       started.set(name, {
@@ -445,6 +488,7 @@ export async function startCore(options: StartCoreOptions = {}) {
 
   const hostPermissions = createHostPermissionsHandle({ store, tokens, checkRunning });
   const hostTokens = createHostTokensHandle({ store, tokens, checkRunning });
+  configRuntime.startWatching();
 
   return {
     home,
@@ -490,30 +534,33 @@ export async function startCore(options: StartCoreOptions = {}) {
     },
     stop() {
       if (stopPromise) return stopPromise;
-      const unloadedHooks = events.snapshotHooks("core:PluginUnloaded");
       stopped = true;
-      const plugins = Array.from(started.values());
-      reflectApply(arrayReverse, plugins, []);
-      const unloadedEvents: { payload: PluginLifecycleEvent; excludePrincipal: string }[] = [];
-      for (const plugin of plugins) {
-        const provides = [...plugin.manifest.provides];
-        remove(plugin, "Core has stopped.");
-        const severity = severityAfterRemoval(provides);
-        unloadedEvents.push({
-          payload: {
-            plugin: plugin.manifest.name,
-            scopes: provides,
-            severity,
-            reason: "Core stopped.",
-          },
-          excludePrincipal: `plugin:${plugin.manifest.name}`,
+      stopPromise = (async () => {
+        await configRuntime.close();
+        const unloadedHooks = events.snapshotHooks("core:PluginUnloaded");
+        const plugins = Array.from(started.values());
+        reflectApply(arrayReverse, plugins, []);
+        const unloadedEvents: { payload: PluginLifecycleEvent; excludePrincipal: string }[] = [];
+        for (const plugin of plugins) {
+          const provides = [...plugin.manifest.provides];
+          remove(plugin, "Core has stopped.");
+          const severity = severityAfterRemoval(provides);
+          unloadedEvents.push({
+            payload: {
+              plugin: plugin.manifest.name,
+              scopes: provides,
+              severity,
+              reason: "Core stopped.",
+            },
+            excludePrincipal: `plugin:${plugin.manifest.name}`,
+          });
+        }
+        await unloadInOrder(plugins, [], {
+          closeStore: true,
+          unloadedEvents,
+          unloadedHooks,
         });
-      }
-      stopPromise = unloadInOrder(plugins, [], {
-        closeStore: true,
-        unloadedEvents,
-        unloadedHooks,
-      });
+      })();
       return stopPromise;
     },
     async unload(name: string, reason: unknown = "Plugin unloaded.") {
