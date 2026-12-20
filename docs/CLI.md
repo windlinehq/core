@@ -34,8 +34,9 @@ Complete commands run directly. Redirecting stdin or stdout disables prompts.
 Use `windline --help` or `windline -h` for an overview. Run
 `windline help permission` or `windline permission --help` for one group,
 and `windline permission grant --help` for a single action. Flags after
-a plugin name go to the plugin. Redirected top-level help keeps the full
-command reference.
+a plugin name go to the plugin, so `windline plugin <name> --help` shows
+that plugin's help. Redirected top-level help keeps the full command
+reference.
 
 ## Commands
 
@@ -333,11 +334,22 @@ and `windline config validate` before starting or restarting Windline.
 `plugin <name-or-shortname>` and `plugin run <canonical-name>` start core on
 the resolved home, ensure `root`'s long-lived CLI token exists in
 `data/root-cli.token` (mode `0o600`), and call the target plugin's
-`run({ args, userId: "root", token, context })` method. Arguments are passed
-literally, including command names and flags. Core calls `runPlugin` with the
-plugin's canonical manifest name; it does not remove prefixes from arguments.
-If the plugin returns a numeric exit code, the CLI exits with that code;
-otherwise it exits with 0.
+`run({ args, userId: "root", token, context, cli })` method. Arguments are
+passed literally, including command names and flags. Core calls `runPlugin`
+with the plugin's canonical manifest name; it does not remove prefixes from
+arguments. If the plugin returns a numeric exit code, the CLI exits with that
+code; otherwise it exits with 0.
+
+Plugins that use the host `cli` helpers support `windline plugin <name> --help`
+(or `help` / `-h`) for usage and `windline plugin <name>` with no arguments
+on a TTY for an interactive menu. In scripts or pipes (redirected stdin or
+stdout), prompts and menus are disabled; pass explicit subcommands, flags, and
+`--json` where supported.
+
+For an installed plugin that does not export a `run` method, running
+`windline plugin <name> --help` (or `windline plugin <name>` with no arguments
+on a TTY) prints a read-only overview with its scopes, any status displays,
+config fields, UI actions, and `windline config` / `windline schema` commands.
 
 Plugins can declare an optional lowercase `shortname` in `windline.json`.
 Shortname matching is case-sensitive. The `list`, `install`, and `run` words

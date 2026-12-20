@@ -275,6 +275,17 @@ directory.
 A plugin may declare optional own `unload()` and `run(invocation)` functions on
 its `PluginDefinition`.
 
+When Core invokes `run(invocation)`, `invocation` includes `{ args, userId, token, context, cli? }`.
+The optional `cli` field (`PluginCliHost` in `@windline/sdk`) provides shared
+terminal helpers: `interactive`, `ui`, `io`, `prompts`, `parseHelpTopic`,
+`renderHelp`, `browseMenu`, `withProgress`, `terminalLine`, `badge`,
+`keyValues`, `table`, `emptyHint`, `readStdinText`, `isCancelled`,
+`formatError`, `printUsageError`, and `printError`. Keep `invocation.cli`
+optional in plugin code and fall back to plain stdout/stderr output and
+non-interactive argument parsing so the plugin still runs on older Core builds.
+Plugins without a `run` method still get a read-only overview from Core when
+invoked with `--help` (or with no arguments on a TTY).
+
 Core emits three built-in lifecycle events with payload
 `{ plugin, scopes, severity: "fatal" | "minor", reason }`:
 
