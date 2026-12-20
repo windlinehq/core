@@ -144,6 +144,7 @@ test("scope permission node helpers produce valid nodes", () => {
     configPermissions.pluginsAll("windline-anthropic"),
     configPermissions.read("windline-anthropic"),
     configPermissions.write("windline-anthropic"),
+    configPermissions.override("windline-anthropic"),
     configPermissions.action("windline-anthropic", "test-connection"),
 
     secretPermissions.all,
@@ -169,6 +170,7 @@ test("scope permission node helpers produce valid nodes", () => {
   expect(inferencePermissions.providerRun("windline-codex")).toBe("inference.providers.windline-codex.run");
   expect(inferencePermissions.providerRun("a.b_c")).toBe("inference.providers.a_2Eb_5Fc.run");
   expect(configPermissions.read("provider.name")).toBe("config.plugins.provider_2Ename.read");
+  expect(configPermissions.override("provider.name")).toBe("config.plugins.provider_2Ename.override");
   expect(configPermissions.write("provider.name")).toBe("config.plugins.provider_2Ename.write");
   expect(configPermissions.action("provider.name", "test_connection")).toBe(
     "config.plugins.provider_2Ename.action.test_5Fconnection",

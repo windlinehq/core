@@ -31,6 +31,8 @@ export interface ConfigOption {
 export interface ConfigField {
   readonly editable?: boolean;
   readonly live?: boolean;
+  /** Allow execution-local overrides. Requires editable and live. */
+  readonly contextual?: boolean;
   /** model selects one value. models and tools select arrays of option values. */
   readonly control?: "duration" | "path" | "multiline" | "select" | "multiselect" | "model" | "models" | "tools" | "json";
   readonly options?: string;
@@ -97,7 +99,48 @@ export interface ConfigExtension {
   action?(invocation: ConfigInvocation): MaybePromise<void>;
 }
 
+export interface ConfigContextOptions {
+  readonly id: string;
+  readonly title?: string;
+  /** Reopen by plugin and ID across restarts. Defaults to a fresh in-memory context. */
+  readonly persistent?: boolean;
+}
+
+export interface ConfigContextSource {
+  readonly owner: string;
+  readonly id: string;
+  readonly title: string;
+}
+
+/** An owner-bound handle. Reopen a persistent handle after a revision conflict. */
+export interface ConfigContext extends ConfigContextSource {
+  readonly persistent: boolean;
+  readonly revision: number;
+  readonly overrides: Readonly<Record<string, ConfigRecord>>;
+  /** Set top-level overrides. null restores inheritance. */
+  patch(plugin: string, patch: ConfigPatch, expectedRevision?: number): Promise<void>;
+  delete(): Promise<void>;
+}
+
+export interface ConfigExplanation {
+  readonly value: ConfigValue | undefined;
+  /** Absent for installation values and unset keys. */
+  readonly source?: ConfigContextSource;
+}
+
+/** Re-enter the captured execution in this process, including an empty stack. */
+export type ConfigExecution = <T>(operation: () => T) => T;
+
 export interface ConfigHandle {
+  createContext(options: ConfigContextOptions): Promise<ConfigContext>;
+  /** Look up an existing persistent context belonging to this plugin. */
+  getContext(id: string): Promise<ConfigContext | undefined>;
+  listContexts(): Promise<readonly ConfigContext[]>;
+  /** Append layers in order. The last override for each field wins. */
+  run<T>(contexts: readonly ConfigContext[], operation: () => T | Promise<T>): Promise<T>;
+  /** Bind queued work to the caller's snapshot independently of its eventual worker. */
+  capture(): ConfigExecution;
+  explain(key: string): ConfigExplanation;
   /** Current immutable effective slice for this plugin, excluding pending restart edits. */
   get(): ConfigRecord;
   onChange(listener: (values: ConfigRecord, previous: ConfigRecord) => MaybePromise<void>): () => void;

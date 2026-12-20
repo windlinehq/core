@@ -276,6 +276,9 @@ export const configPermissions = Object.freeze({
   write(plugin: string): string {
     return `config.plugins.${encodePermissionSegment(plugin)}.write`;
   },
+  override(plugin: string): string {
+    return `config.plugins.${encodePermissionSegment(plugin)}.override`;
+  },
   action(plugin: string, actionId: string): string {
     return `config.plugins.${encodePermissionSegment(plugin)}.action.${encodePermissionSegment(actionId)}`;
   },

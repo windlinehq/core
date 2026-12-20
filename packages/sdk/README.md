@@ -250,3 +250,19 @@ const editable = AGENT_EDITABLE_FIELDS;
 ## License
 
 AGPL-3.0-only. See [LICENSE](./LICENSE).
+
+### Config contexts in 0.3.2
+
+Use `context.config.createContext({ id })` to create an in-memory layer, or add
+`persistent: true` to create or reopen one owned by your plugin. Set individual
+fields with `await layer.patch(plugin, patch)`. Run a callback under the layers
+with `await context.config.run([layer], callback)`. Downstream plugins see their
+own resolved values through `context.config.get()`. Call `explain(key)` to
+inspect the winning layer, and `capture()` to bind work to its execution when
+passing it through an in-process queue.
+
+Only live, editable fields marked `x-windline.contextual: true` are eligible.
+Overriding another plugin requires a bound plugin principal with
+`configPermissions.override(plugin)`. See the
+[Core configuration guide](https://github.com/windlinehq/core/blob/main/docs/CONFIGURATION.md)
+for stacking, permissions and lifetime.
