@@ -80,7 +80,7 @@ export function createConfigContexts<P extends Target>(host: Host<P>) {
     if (!layer || layer.owner !== owner) throw new Error("Invalid or deleted config context for this plugin.");
     const { data, persistent } = layer;
     if ((expected !== undefined && data.revision !== expected) ||
-        (persistent && store.read(owner.name, data.id)?.revision !== data.revision)) {
+        (persistent && store.readRevision(owner.name, data.id) !== data.revision)) {
       throw new Error("Config context revision is stale. Reopen it and retry.");
     }
     return layer;
@@ -113,7 +113,9 @@ export function createConfigContexts<P extends Target>(host: Host<P>) {
         const overrides = Object.assign(Object.create(null), data.overrides);
         if (Object.keys(next).length) overrides[name] = next;
         else delete overrides[name];
-        const frozen = copyOverrides(overrides);
+        const copied = copyOverrides(overrides);
+        const prepared = persistent ? store.prepare(copied) : undefined;
+        const frozen = prepared?.copy ?? copied;
         // Owners can discard obsolete overrides even after a target is removed.
         const clearing = previous && !overrides[name] && Object.keys(patch).every(key => Object.hasOwn(previous, key));
         if (!clearing) {
@@ -128,7 +130,7 @@ export function createConfigContexts<P extends Target>(host: Host<P>) {
         }
         checked(owner, handle, expected);
         const saved = persistent
-          ? store.save(owner.name, id, data.revision, frozen)
+          ? store.savePrepared(owner.name, id, data.revision, prepared!)
           : { ...data, revision: data.revision + 1 };
         layer.data = { ...saved, overrides: frozen };
       },

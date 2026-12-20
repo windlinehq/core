@@ -162,6 +162,7 @@ function isMissing(error: unknown): boolean {
 
 export class ConfigContextStore {
   private readonly dbPath: string;
+  private readonly preparedOverrides = new WeakMap<object, string>();
   private db: Database | undefined;
 
   constructor(home: string) {
@@ -210,6 +211,23 @@ export class ConfigContextStore {
     return row ? rowToContext(row) : undefined;
   }
 
+  readRevision(owner: string, id: string): number | undefined {
+    assertIdentity(owner, "owner");
+    assertIdentity(id, "id");
+    const db = this.existingDatabase();
+    if (!db) return undefined;
+    const row = db.query(`
+      SELECT revision FROM config_contexts WHERE owner = ? AND id = ?
+    `).get(owner, id) as { revision: number } | null;
+    return row?.revision;
+  }
+
+  prepare(overrides: StoredContext["overrides"]): ReturnType<typeof copyOverrides> {
+    const prepared = Object.freeze(copyOverrides(overrides));
+    this.preparedOverrides.set(prepared, prepared.json);
+    return prepared;
+  }
+
   list(owner: string): StoredContext[] {
     assertIdentity(owner, "owner");
     const db = this.existingDatabase();
@@ -227,10 +245,20 @@ export class ConfigContextStore {
     expectedRevision: number,
     overrides: StoredContext["overrides"],
   ): StoredContext {
+    return this.savePrepared(owner, id, expectedRevision, this.prepare(overrides));
+  }
+
+  savePrepared(
+    owner: string,
+    id: string,
+    expectedRevision: number,
+    prepared: ReturnType<typeof copyOverrides>,
+  ): StoredContext {
     assertIdentity(owner, "owner");
     assertIdentity(id, "id");
     assertExpectedRevision(expectedRevision);
-    const { json } = copyOverrides(overrides);
+    const json = this.preparedOverrides.get(prepared);
+    if (json === undefined) throw new Error("Invalid prepared config context overrides.");
     const db = this.ensureDatabase();
     return db.transaction(() => {
       const current = db.query(`
@@ -246,7 +274,7 @@ export class ConfigContextStore {
       db.query(`
         UPDATE config_context_versions SET last_revision = ? WHERE owner = ? AND id = ?
       `).run(revision, owner, id);
-      return rowToContext({ ...current, revision, overrides_json: json });
+      return Object.freeze({ id: current.id, title: current.title, revision, overrides: prepared.copy });
     }).immediate();
   }
 
@@ -287,6 +315,8 @@ export class ConfigContextStore {
       this.verifyDatabaseFile();
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
       db.exec("PRAGMA journal_mode = WAL;");
+      // In WAL mode, NORMAL can lose the latest commit on power loss, but remains consistent.
+      db.exec("PRAGMA synchronous = NORMAL;");
       db.transaction(() => {
         db.exec(`
           CREATE TABLE IF NOT EXISTS config_contexts (
@@ -330,6 +360,8 @@ export class ConfigContextStore {
     try {
       this.verifyDatabaseFile();
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+      // In WAL mode, NORMAL can lose the latest commit on power loss, but remains consistent.
+      db.exec("PRAGMA synchronous = NORMAL;");
       this.setPrivateModes();
       this.db = db;
       return db;
