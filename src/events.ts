@@ -3,6 +3,7 @@ import type {
   PluginContext, PluginLifecycleEvent, ScopeRef,
 } from "@windline/sdk";
 import {
+  cloneAndFreeze,
   compileEditableFields,
   deepFreeze,
   mergeDrafts,
@@ -246,7 +247,7 @@ async function runEdit(
   const envelope = objectFreeze({ __proto__: null, scope: ref, event, emitter, data: draft }) as EventEnvelope<unknown, ScopeRef>;
   try {
     await edit?.(envelope);
-    append(drafts, { by, draft: deepFreeze(clone(draft)) });
+    append(drafts, { by, draft: cloneAndFreeze(draft) });
   } catch (error) {
     reportHookFailure(hook, "edit failed");
     append(cancels, objectFreeze({ __proto__: null, by, reason: errorMessage(error) }));
@@ -261,40 +262,68 @@ async function runCheckWithTimeout(
   checkTimeoutMs: number,
 ): Promise<void> {
   const { by } = hook;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
-
-  const hookPromise = new NativePromise<unknown>((resolve, reject) => {
-    try {
-      reflectApply(promiseThen, reflectApply(promiseResolve, NativePromise, [fn(envelope)]), [resolve, reject]);
-    } catch (error) {
-      reject(error);
-    }
-  });
-
-  // Observe late rejections so a timed-out hook never triggers an unhandled rejection.
-  reflectApply(promiseThen, hookPromise, [undefined, () => {}]);
-
-  const timeoutPromise = new NativePromise<never>((_, reject) => {
-    timer = nativeSetTimeout(() => {
-      timedOut = true;
-      reject(new NativeError(`Check hook timed out after ${checkTimeoutMs}ms.`));
-    }, checkTimeoutMs);
-  });
-
-  try {
-    const decision = await new NativePromise<unknown>((resolve, reject) => {
-      reflectApply(promiseThen, hookPromise, [resolve, reject]);
-      reflectApply(promiseThen, timeoutPromise, [resolve, reject]);
-    });
+  function applyDecision(decision: unknown): void {
     if (decision && typeof decision === "object" && ownValue(decision, "cancel") === true) {
       const reason = ownValue(decision, "reason");
       append(cancels, objectFreeze({ __proto__: null, by, ...(typeof reason === "string" ? { reason } : {}) }));
     }
-  } catch (error) {
+  }
+
+  function fail(error: unknown, timedOut: boolean): void {
     reportHookFailure(hook, `${hook.check ? "check" : "pre"} ${timedOut ? `timed out after ${checkTimeoutMs}ms` : "failed"}`);
     const reason = timedOut ? `Check hook timed out after ${checkTimeoutMs}ms.` : errorMessage(error);
     append(cancels, objectFreeze({ __proto__: null, by, reason }));
+  }
+
+  let result: unknown;
+  let then: unknown;
+  let nativePromise = false;
+  try {
+    result = fn(envelope);
+    if (result === null || (typeof result !== "object" && typeof result !== "function")) {
+      applyDecision(result);
+      return;
+    }
+    nativePromise = result instanceof NativePromise &&
+      (result as { constructor?: unknown }).constructor === NativePromise;
+    if (!nativePromise) {
+      then = (result as { then?: unknown }).then;
+      if (typeof then !== "function") {
+        applyDecision(result);
+        return;
+      }
+    }
+  } catch (error) {
+    fail(error, false);
+    return;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  try {
+    const hookPromise = nativePromise
+      ? result as Promise<unknown>
+      : reflectApply(promiseResolve, NativePromise, [{
+        then(resolve: (value: unknown) => void, reject: (reason: unknown) => void) {
+          reflectApply(then as (...args: unknown[]) => unknown, result, [resolve, reject]);
+        },
+      }]) as Promise<unknown>;
+
+    const timeoutPromise = new NativePromise<never>((_, reject) => {
+      timer = nativeSetTimeout(() => {
+        timedOut = true;
+        reject(new NativeError(`Check hook timed out after ${checkTimeoutMs}ms.`));
+      }, checkTimeoutMs);
+    });
+
+    const decision = await new NativePromise<unknown>((resolve, reject) => {
+      reflectApply(promiseThen, hookPromise, [resolve, reject]);
+      reflectApply(promiseThen, timeoutPromise, [resolve, reject]);
+    });
+    applyDecision(decision);
+  } catch (error) {
+    fail(error, timedOut);
   } finally {
     if (timer !== undefined) nativeClearTimeout(timer);
   }
@@ -430,7 +459,7 @@ export function createEventBus(options?: EventBusOptions) {
       if (useQ15) {
         let originalSnapshot: unknown;
         try {
-          originalSnapshot = deepFreeze(clone(data));
+          originalSnapshot = cloneAndFreeze(data);
         } catch (error) {
           throw new NativeError(`Cannot snapshot event payload for the pre-hook pipeline. ${errorMessage(error)}`);
         }
@@ -604,7 +633,7 @@ export function createEventBus(options?: EventBusOptions) {
       scope: "core" as const,
       event,
       emitter: "core",
-      data: deepFreeze(clone(data)),
+      data: cloneAndFreeze(data),
     });
     const sourceHooks = options?.hooks ?? (entries[`core:${event}`] ?? []);
     const exclude = options?.excludePrincipal;

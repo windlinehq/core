@@ -272,6 +272,50 @@ export function deepFreeze<T>(value: T): T {
   return value;
 }
 
+/** Clone the supported event payload graph and freeze it during the same walk. */
+export function cloneAndFreeze<T>(value: T): T {
+  const copies = new WeakMap<object, object>();
+
+  function copy(current: unknown): unknown {
+    if (current === null || (typeof current !== "object" && typeof current !== "function")) {
+      if (typeof current === "symbol" || typeof current === "function") {
+        throw new NativeTypeError("Event payload contains a value that cannot be cloned.");
+      }
+      return current;
+    }
+
+    const existing = copies.get(current);
+    if (existing) return existing;
+
+    if (!arrayIsArray(current) && !isPlainObject(current)) {
+      throw new NativeTypeError("Event payload objects must be plain records or arrays to freeze safely.");
+    }
+
+    const target: object = arrayIsArray(current) ? new Array(current.length) : {};
+    copies.set(current, target);
+    const keys = objectKeys(current);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      // Structured cloning only copies an array's indexed elements.
+      if (arrayIsArray(current)) {
+        const index = Number(key);
+        if (!Number.isInteger(index) || index < 0 || index >= current.length || String(index) !== key) continue;
+      }
+      const descriptor = objectGetOwnPropertyDescriptor(current, key);
+      if (!descriptor?.enumerable) continue;
+      const cloned = copy(Reflect.get(current, key));
+      const property = {
+        __proto__: null, value: cloned, enumerable: true, configurable: true, writable: true,
+      };
+      objectDefineProperty(target, key, property);
+    }
+    objectFreeze(target);
+    return target;
+  }
+
+  return copy(value) as T;
+}
+
 function extendPath(path: readonly string[], key: string): string[] {
   const extended: string[] = [];
   for (let i = 0; i < path.length; i++) append(extended, path[i]);
@@ -283,8 +327,8 @@ export function diffDraft(original: unknown, draft: unknown): PatchOp[] {
   const ops: PatchOp[] = [];
 
   function diff(before: unknown, after: unknown, path: readonly string[]): void {
-    if (deepEqual(before, after)) return;
     if (!isPlainObject(before) || !isPlainObject(after)) {
+      if (deepEqual(before, after)) return;
       append(ops, { kind: "set", path, value: after });
       return;
     }
