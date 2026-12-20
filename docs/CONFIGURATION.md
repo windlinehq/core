@@ -208,3 +208,95 @@ includes it in the returned description.
 slices against manifest schemas. `windline schema` prints full manifest schemas for
 operators, including file-only fields. A running Core notices manual and CLI edits through its
 file watcher.
+
+## Config contexts in SDK 0.3.2
+
+A plugin can create a named set of overrides and activate it around a callback.
+The owner decides when it applies. Core has no project, session or scheduling
+rules. The receiving plugin reads its effective values with the same
+`context.config.get()` it uses for installation settings.
+
+Only top-level properties explicitly marked editable, live and contextual can
+participate. The usual sensitive-field exclusions apply. Choose preferences
+that can vary safely between simultaneous calls. Keep credentials, access rules,
+approval policy and shared resource configuration out of contexts.
+
+```json
+{
+  "type": "integer",
+  "minimum": 1,
+  "x-windline": { "editable": true, "live": true, "contextual": true }
+}
+```
+
+The following plugin uses a saved reading preference and temporarily narrows
+it for one call. The Files plugin must be installed and the owner must have
+permission to override Files.
+
+```ts
+const config = context.config;
+const work = await config.createContext({ id: "work", title: "Work", persistent: true });
+await work.patch("windline-files", { defaultReadLines: 500 });
+
+const brief = await config.createContext({ id: "brief" });
+await brief.patch("windline-files", { defaultReadLines: 80 });
+
+await config.run([work, brief], async () => {
+  // Files reads 80 lines by default on calls made here.
+  await readFiles();
+});
+
+await work.patch("windline-files", { defaultReadLines: null });
+```
+
+A context starts empty. Later layers replace earlier values for the same key,
+including entire arrays and objects. A nested run appends its layers to the
+current stack. Patching a key with `null` removes it from that layer. Omitted
+keys stay unchanged. Core checks each patch against the active installation
+and validates the combined values again before entering the callback. When
+a target plugin is removed, clear all its overrides with a single patch of
+null values or delete the context before using it again.
+
+### Ownership and storage
+
+Every plugin can override eligible fields of its own. To override another plugin,
+bind the owner plugin principal to a service user and grant that user
+`config.plugins.<encoded-target>.override`. Use `configPermissions.override(target)`
+to build the node. Core checks this permission when writing and activating the
+layer and when resuming captured work. It grants no tool, inference or installation
+editing rights. Plugins accepting requests from users must also authorize those
+requests. Keep context handles private to the owning plugin.
+
+By default each call creates a fresh in-memory handle. A persistent context
+is keyed by owner plugin name and ID in `<windline-home>/data/config-contexts.sqlite`.
+Creating one again reopens the saved context with its original title. Use
+`getContext(id)` or `listContexts()` for saved contexts. The handle exposes its
+own frozen `overrides`, a `revision`, and `delete()`. Concurrent writes or
+deletion invalidate older handles. Reopen, review changes and retry after a
+conflict. Pass the revision from the start of an edit as the third argument to
+`patch` if the handle is shared. Context edits never write to `config.toml`.
+
+### Execution and queues
+
+An outer run freezes the active configuration of all loaded plugins. Changes
+to layers and installation settings affect future runs. Concurrent executions
+are isolated, including across awaits and in-process scope calls. Inside the
+receiving plugin, `context.config.explain("defaultReadLines")` returns the
+value and the winning layer's owner, ID and title under `source`. An absent
+source means the value comes from the installation or is unset. Plugins still
+supply their own defaults. Read configuration per operation to observe overrides.
+The settings client API and change listeners operate on installation settings.
+
+Async work started within a callback can outlive it. When a worker drains
+requests from multiple callers, capture the execution at enqueue time, even
+for requests with no active contexts.
+
+```ts
+const execute = context.config.capture();
+queue.push(() => execute(() => processRequest(request)));
+```
+
+An empty capture restores ordinary live settings. Captures are process-local.
+For work resumed after restart, reopen the owner's persistent contexts by ID
+and run them explicitly. Never accept arbitrary context IDs from an untrusted
+caller without checking that caller's access.

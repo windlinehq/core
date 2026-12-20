@@ -221,3 +221,15 @@ export function editableConfigPatch(schema: JsonSchema | undefined, patch: Confi
   }
   return copyConfigRecord(result);
 }
+
+/** Contextual fields must also pass the normal public schema and live checks. */
+export function checkContextFields(schema: JsonSchema | undefined, patch: ConfigRecord): void {
+  const properties = schema && propertySchemas(schema);
+  const editable = new Set(editableConfigKeys(schema));
+  for (const key of objectKeys(patch)) {
+    const metadata = windlineMetadata(properties && field(properties, key));
+    if (!editable.has(key) || metadata?.live !== true || metadata.contextual !== true) {
+      throw new Error(`Config field ${JSON.stringify(key)} does not allow contextual overrides.`);
+    }
+  }
+}

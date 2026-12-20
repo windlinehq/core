@@ -14,6 +14,7 @@ import type {
   JsonSchema,
 } from "@windline/sdk";
 import { configSlice, copyConfigRecord, readConfig } from "./config";
+import { createConfigContexts } from "./config-contexts";
 import { patchConfig } from "./config-edit";
 import { errorMessage } from "./errors";
 import { editableConfigKeys, editableConfigPatch, editableConfigValues, configKeyIsLive, publicEditableConfigSchema } from "./config-view";
@@ -300,6 +301,15 @@ function normalizeDetails(value: unknown): ConfigDetails {
 export function createConfigRuntime(options: ConfigRuntimeOptions) {
   const path = join(options.home, "config.toml");
   const plugins = new Map<string, ConfigPlugin>();
+  const contexts = createConfigContexts({
+    home: options.home,
+    store: options.store,
+    plugins,
+    check: plugin => ensureRunning(plugin, false),
+    copy: copyJsonRecord,
+    patch: applyPatch,
+    validate: (plugin, values): Promise<void> => contexts.global(() => validateSlice(plugin, values)),
+  });
   let storedConfig = options.initial;
   let watcher: FSWatcher | undefined;
   let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -309,7 +319,9 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
   let queue = Promise.resolve();
 
   function enqueue<T>(operation: () => Promise<T> | T): Promise<T> {
-    const result = queue.then(operation, operation);
+    // Installation edits and their listeners must never inherit a caller's overrides.
+    const isolated = () => contexts.global(operation);
+    const result = queue.then(isolated, isolated);
     queue = result.then(() => undefined, () => undefined);
     return result;
   }
@@ -318,7 +330,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     options.checkRunning();
     if (!plugin) return;
     plugin.checkActive();
-    if (!plugins.has(plugin.name) || (requireStarted && !plugin.started)) throw new NativeError("Plugin configuration is unavailable.");
+    if (plugins.get(plugin.name) !== plugin || (requireStarted && !plugin.started)) throw new NativeError("Plugin configuration is unavailable.");
   }
 
   function verifyPermission(caller: ConfigPlugin, token: string, target: string, scope: "read" | "write" | "action", action?: string): string {
@@ -523,19 +535,20 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     }) as ConfigDescription;
   }
 
-  async function validateCandidate(plugin: ConfigPlugin, values: ConfigRecord): Promise<void> {
-    async function validate(slice: ConfigRecord) {
-      validateSchema(plugin.schema, slice, plugin.name);
-      try {
-        await plugin.extension?.validate?.(slice);
-      } catch (error) {
-        throw new ConfigValidationError(safeFailure(error, "Config validation failed."));
-      }
+  async function validateSlice(plugin: ConfigPlugin, values: ConfigRecord): Promise<void> {
+    validateSchema(plugin.schema, values, plugin.name);
+    try {
+      await plugin.extension?.validate?.(values);
+    } catch (error) {
+      throw new ConfigValidationError(safeFailure(error, "Config validation failed."));
     }
-    await validate(values);
+  }
+
+  async function validateCandidate(plugin: ConfigPlugin, values: ConfigRecord): Promise<void> {
+    await validateSlice(plugin, values);
     // A live edit must also work against the running restart-only fields.
     const active = activeWithLiveValues(plugin, values);
-    if (!isEqual(active, values) && !isEqual(active, plugin.active)) await validate(active);
+    if (!isEqual(active, values) && !isEqual(active, plugin.active)) await validateSlice(plugin, active);
   }
 
   async function patch(caller: ConfigPlugin, token: string, name: string, revision: number, input: ConfigPatch): Promise<ConfigDescription> {
@@ -648,10 +661,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     plugins.set(plugin.name, plugin);
 
     const handle: ConfigHandle = objectFreeze({
-      get() {
-        ensureRunning(plugin, false);
-        return plugin.active;
-      },
+      ...contexts.forPlugin(plugin),
       onChange(listener: (values: ConfigRecord, previous: ConfigRecord) => void | Promise<void>) {
         ensureRunning(plugin, false);
         if (typeof listener !== "function") throw new NativeError("Config change listener must be a function.");
@@ -693,7 +703,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
         names.sort();
         return includeTitles ? names.map(name => configHeading(plugins.get(name)!)) : names;
       },
-      describe: (token: string, name: string, draft?: ConfigPatch) => makeDescription(plugin, token, name, draft),
+      describe: (token: string, name: string, draft?: ConfigPatch) => contexts.global(() => makeDescription(plugin, token, name, draft)),
       patch: (token: string, name: string, revision: number, patchValue: ConfigPatch) => patch(plugin, token, name, revision, patchValue),
       action: (token: string, name: string, revision: number, id: string, input?: ConfigRecord, confirmed?: boolean) =>
         action(plugin, token, name, revision, id, input, confirmed),
@@ -736,6 +746,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     if (debounce) clearTimeout(debounce);
     debounce = undefined;
     await queue;
+    contexts.close();
     for (const plugin of plugins.values()) {
       plugin.started = false;
       plugin.changes.clear();
