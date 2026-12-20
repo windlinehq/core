@@ -4,6 +4,7 @@ import type {
   ConfigExtension,
   ConfigRecord,
   LifecycleSeverity,
+  PluginCliHost,
   PluginContext,
   PluginDefinition,
   PluginLifecycleEvent,
@@ -24,6 +25,7 @@ import {
   createPluginTokensHandle,
 } from "./permissions-api";
 import { openPermissionsStore, ROOT_USER_ID } from "./permissions-store";
+import { createPluginCliHost } from "./plugin-cli";
 import { checkScopeCardinality, createScopeRegistry, readScopeImplementations } from "./scopes";
 import { createTokenManager } from "./tokens";
 
@@ -516,18 +518,20 @@ export async function startCore(options: StartCoreOptions = {}) {
       checkRunning();
       return tokens.ensureRootCliToken();
     },
-    async runPlugin(name: string, args: readonly string[] = []): Promise<number> {
+    async runPlugin(name: string, args: readonly string[] = [], cli?: PluginCliHost): Promise<number> {
       checkRunning();
       const plugin = started.get(name);
       if (!plugin) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
       if (!plugin.run) throw new NativeError(`Plugin ${jsonStringify(name)} does not define a run command.`);
       const token = tokens.ensureRootCliToken();
+      const hostCli = cli ?? createPluginCliHost();
       const invocation: PluginRunInvocation = objectFreeze({
         __proto__: null,
         args: objectFreeze([...args]),
         userId: ROOT_USER_ID,
         token,
         context: plugin.context,
+        cli: hostCli,
       }) as PluginRunInvocation;
       const exitCode = await plugin.run(invocation);
       return typeof exitCode === "number" ? exitCode : 0;

@@ -1,5 +1,6 @@
 import type { ConfigExtension, ConfigHandle } from "./config.js";
 import type { EventScopeRef, ScopeRef } from "./catalog.js";
+import type { PluginCliHost } from "./cli.js";
 
 export type JsonSchema = Record<string, unknown>;
 
@@ -287,6 +288,8 @@ export interface PluginRunInvocation {
   readonly userId: string;
   readonly token: string;
   readonly context: PluginContext;
+  /** Host-provided CLI helpers when invoked through a supporting Core host. */
+  readonly cli?: PluginCliHost;
 }
 
 export interface PluginContext {

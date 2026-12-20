@@ -13,6 +13,28 @@ export type {
 } from "./catalog.js";
 
 export type {
+  CliActionSpec,
+  CliChoice,
+  CliColors,
+  CliCommandSpec,
+  CliDocSpec,
+  CliErrorOptions,
+  CliFlagSpec,
+  CliIo,
+  CliMultiselectOptions,
+  CliPasswordOptions,
+  CliPrompts,
+  CliSectionSpec,
+  CliStdinOptions,
+  CliTableOptions,
+  CliTextOptions,
+  CliTone,
+  CliUi,
+  CliWritable,
+  PluginCliHost,
+} from "./cli.js";
+
+export type {
   AdminActor,
   AuthAttachment,
   CallInfo,

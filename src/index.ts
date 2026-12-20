@@ -14,6 +14,8 @@ export {
   nodeMatches,
 } from "./permissions-match";
 export { coreDbPath, ROOT_USER_ID } from "./permissions-store";
+export { createPluginCliHost, terminalCliPrompts } from "./plugin-cli";
+export type { PluginCliHostOptions } from "./plugin-cli";
 export { compileJsonSchema, validateJsonSchema } from "./schema";
 export type { CompiledJsonSchema, SchemaValidationResult } from "./schema";
 export { scopeCardinality } from "./scopes";

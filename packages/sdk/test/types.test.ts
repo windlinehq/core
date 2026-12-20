@@ -18,8 +18,10 @@ import type {
   InferenceScopeProvider,
   ModelInfo,
   ModelRef,
+  PluginCliHost,
   PluginDefinition,
   PluginMetadata,
+  PluginRunInvocation,
   ProjectConfigResult,
   ReasoningEffort,
   ScopeContractMap,
@@ -199,6 +201,10 @@ test("type-level contract assertions compile cleanly", () => {
     scopes: { "auth@1": authProvider, "tools@1": toolsProvider },
   };
 
+  const _optionalCliHost: AssertAssignable<undefined, PluginRunInvocation["cli"]> = true;
+  const _cliHostContract: AssertAssignable<PluginCliHost | undefined, PluginRunInvocation["cli"]> = true;
+  expect(_optionalCliHost).toBe(true);
+  expect(_cliHostContract).toBe(true);
   expect(_checkAuthProvider).toBe(true);
   expect(_checkInferenceProvider).toBe(true);
   expect(_checkToolsProvider).toBe(true);

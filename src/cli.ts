@@ -1,5 +1,6 @@
 import { lstat, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
+import type { CliPrompts } from "@windline/sdk";
 import { parseAdminCommand } from "./admin-cli";
 import { commandHelp, commands, helpTopic } from "./cli-help";
 import { completeCommand, PromptCancelled, type Prompts } from "./cli-prompts";
@@ -10,6 +11,7 @@ import { errorMessage, terminalLine } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { openPermissionsStore } from "./permissions-store";
+import { createPluginCliHost } from "./plugin-cli";
 import { installPlugin } from "./plugin-install";
 import { installArgs, installHelp, InstallCancelled, InstallUsageError } from "./plugin-install-args";
 import { formatGitProgress } from "./git-progress";
@@ -120,6 +122,7 @@ export async function runCli(
     home?: string;
     interactive?: boolean;
     prompts?: Prompts;
+    pluginPrompts?: CliPrompts;
     onCommand?(args: readonly string[]): void;
     stallMs?: number;
     spinnerDelayMs?: number;
@@ -284,9 +287,15 @@ export async function runCli(
     if (pluginRun || pluginCommand) {
       const pluginName = pluginRun ? third! : await resolvePluginCommand(home, second!);
       const pluginArgs = args.slice(pluginRun ? 3 : 2);
+      const cliHost = createPluginCliHost({
+        interactive: Boolean(options?.interactive),
+        ui,
+        io,
+        ...(options?.pluginPrompts ? { prompts: options.pluginPrompts } : {}),
+      });
       const core = await startCore({ home, log: (line) => io.err(terminalLine(line)) });
       try {
-        return await core.runPlugin(pluginName, pluginArgs);
+        return await core.runPlugin(pluginName, pluginArgs, cliHost);
       } finally {
         await core.stop();
       }
@@ -331,6 +340,10 @@ export async function runCli(
     }
     return 0;
   } catch (error) {
+    if (error instanceof PromptCancelled) {
+      io.err(ui.pc.dim(terminalLine(error.message)));
+      return 130;
+    }
     const message = errorMessage(error);
     const sanitize = admin || install || edit || pluginRun || pluginCommand || update || runtime || service || logs;
     const displayMessage = sanitize ? terminalLine(message) : message;
