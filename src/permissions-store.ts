@@ -188,8 +188,11 @@ export function openPermissionsStore(home: string): PermissionsStore {
   const db = new Database(dbPath, { create: true });
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec("PRAGMA journal_mode = WAL;");
+  // Persist permission changes and revocations before acknowledging the commit.
+  db.exec("PRAGMA synchronous = FULL;");
 
-  db.exec(`
+  db.transaction(() => {
+    db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       display_name TEXT,
@@ -207,6 +210,7 @@ export function openPermissionsStore(home: string): PermissionsStore {
       group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
       PRIMARY KEY (user_id, group_id)
     );
+    CREATE INDEX IF NOT EXISTS idx_user_groups_group_id ON user_groups(group_id);
 
     CREATE TABLE IF NOT EXISTS principals (
       principal TEXT PRIMARY KEY,
@@ -260,24 +264,23 @@ export function openPermissionsStore(home: string): PermissionsStore {
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       revoked_at INTEGER NOT NULL
     );
-  `);
+    `);
 
-  const now = Date.now();
-  db.query("INSERT OR IGNORE INTO users (id, display_name, created_at) VALUES (?, ?, ?)").run(
-    ROOT_USER_ID,
-    "Root",
-    now,
-  );
-  db.query("INSERT OR IGNORE INTO user_permissions (user_id, node, effect) VALUES (?, ?, ?)").run(
-    ROOT_USER_ID,
-    "*",
-    "allow",
-  );
+    const now = Date.now();
+    db.query("INSERT OR IGNORE INTO users (id, display_name, created_at) VALUES (?, ?, ?)").run(
+      ROOT_USER_ID,
+      "Root",
+      now,
+    );
+    db.query("INSERT OR IGNORE INTO user_permissions (user_id, node, effect) VALUES (?, ?, ?)").run(
+      ROOT_USER_ID,
+      "*",
+      "allow",
+    );
 
-  const USER_MINT_TOKEN_MIGRATION_VERSION = 1;
-  const versionRow = db.query("PRAGMA user_version").get() as { user_version: number } | null;
-  if ((versionRow?.user_version ?? 0) < USER_MINT_TOKEN_MIGRATION_VERSION) {
-    const backfill = db.transaction(() => {
+    const USER_MINT_TOKEN_MIGRATION_VERSION = 1;
+    const versionRow = db.query("PRAGMA user_version").get() as { user_version: number } | null;
+    if ((versionRow?.user_version ?? 0) < USER_MINT_TOKEN_MIGRATION_VERSION) {
       const users = db.query("SELECT id FROM users").all() as { id: string }[];
       const grant = db.query(
         "INSERT OR IGNORE INTO user_permissions (user_id, node, effect) VALUES (?, ?, 'allow')",
@@ -286,9 +289,8 @@ export function openPermissionsStore(home: string): PermissionsStore {
         grant.run(id, mintTokenPermissionNode(id));
       }
       db.exec(`PRAGMA user_version = ${USER_MINT_TOKEN_MIGRATION_VERSION};`);
-    });
-    backfill();
-  }
+    }
+  }).immediate();
 
   function requireUser(userId: string): void {
     const row = db.query("SELECT id FROM users WHERE id = ?").get(userId);
