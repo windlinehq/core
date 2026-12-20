@@ -47,6 +47,7 @@ type StartedPlugin = Pick<RegisteredPlugin, "manifest" | "dataDir"> & {
   deactivate: (message: string) => void;
   unload: PluginDefinition["unload"];
   run: PluginDefinition["run"];
+  configDescribe?: ConfigExtension["describe"];
 };
 type PluginReport = { name: string; reason: string };
 
@@ -405,6 +406,7 @@ export async function startCore(options: StartCoreOptions = {}) {
         context,
         unload,
         run,
+        configDescribe: configExtension?.describe,
         deactivate,
       });
     } catch (error) {
@@ -517,6 +519,50 @@ export async function startCore(options: StartCoreOptions = {}) {
     getRootCliToken() {
       checkRunning();
       return tokens.ensureRootCliToken();
+    },
+    async describePluginOverview(name: string) {
+      checkRunning();
+      const plugin = started.get(name);
+      if (!plugin) return undefined;
+      let displays: readonly { title: string; text: string; tone?: string; group?: string }[] | undefined;
+      let actions: readonly { id: string; title: string; description?: string; group?: string }[] | undefined;
+      if (plugin.configDescribe) {
+        try {
+          const details = await plugin.configDescribe({
+            values: plugin.context.config.get(),
+            userId: ROOT_USER_ID,
+          });
+          if (Array.isArray(details?.displays)) {
+            displays = details.displays.map((item) => ({
+              title: String(item.title),
+              text: String(item.text),
+              ...(item.tone ? { tone: String(item.tone) } : {}),
+              ...(item.group ? { group: String(item.group) } : {}),
+            }));
+          }
+          if (Array.isArray(details?.actions)) {
+            actions = details.actions.map((item) => ({
+              id: String(item.id),
+              title: String(item.title),
+              ...(item.description ? { description: String(item.description) } : {}),
+              ...(item.group ? { group: String(item.group) } : {}),
+            }));
+          }
+        } catch {
+          // Read-only overview skips dynamic details if describe fails.
+        }
+      }
+      const schema = objectGetOwnPropertyDescriptor(plugin.manifest, "config")?.value;
+      return {
+        name: plugin.manifest.name,
+        ...(plugin.manifest.shortname ? { shortname: plugin.manifest.shortname } : {}),
+        ...(plugin.manifest.displayName ? { displayName: plugin.manifest.displayName } : {}),
+        provides: [...plugin.manifest.provides],
+        hasRun: typeof plugin.run === "function",
+        ...(schema !== undefined ? { configSchema: copyConfigRecord(schema) } : {}),
+        ...(displays?.length ? { displays } : {}),
+        ...(actions?.length ? { actions } : {}),
+      };
     },
     async runPlugin(name: string, args: readonly string[] = [], cli?: PluginCliHost): Promise<number> {
       checkRunning();

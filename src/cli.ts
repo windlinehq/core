@@ -11,7 +11,7 @@ import { errorMessage, terminalLine } from "./errors";
 import { resolveHome } from "./home";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { openPermissionsStore } from "./permissions-store";
-import { createPluginCliHost } from "./plugin-cli";
+import { createPluginCliHost, renderPluginOverview } from "./plugin-cli";
 import { installPlugin } from "./plugin-install";
 import { installArgs, installHelp, InstallCancelled, InstallUsageError } from "./plugin-install-args";
 import { formatGitProgress } from "./git-progress";
@@ -295,6 +295,14 @@ export async function runCli(
       });
       const core = await startCore({ home, log: (line) => io.err(terminalLine(line)) });
       try {
+        const overview = await core.describePluginOverview(pluginName);
+        const wantsHelp =
+          (pluginArgs.length === 1 && (pluginArgs[0] === "--help" || pluginArgs[0] === "-h" || pluginArgs[0] === "help")) ||
+          (pluginArgs.length === 0 && Boolean(options?.interactive));
+        if (overview && !overview.hasRun && wantsHelp) {
+          io.out(renderPluginOverview(ui, overview));
+          return 0;
+        }
         return await core.runPlugin(pluginName, pluginArgs, cliHost);
       } finally {
         await core.stop();

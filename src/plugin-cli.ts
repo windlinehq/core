@@ -369,6 +369,111 @@ export function formatCliError(error: unknown, options: CliErrorOptions = {}): s
   return terminalLine(message);
 }
 
+export interface PluginOverview {
+  readonly name: string;
+  readonly shortname?: string;
+  readonly displayName?: string;
+  readonly provides: readonly string[];
+  readonly hasRun: boolean;
+  readonly configSchema?: Record<string, unknown>;
+  readonly displays?: readonly {
+    readonly title: string;
+    readonly text: string;
+    readonly tone?: string;
+    readonly group?: string;
+  }[];
+  readonly actions?: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly description?: string;
+    readonly group?: string;
+  }[];
+}
+
+export function renderPluginOverview(ui: Ui, overview: PluginOverview): string {
+  const { bold, cyan, dim } = ui.pc;
+  const title = terminalLine(overview.displayName ?? overview.name);
+  const meta = overview.shortname
+    ? `${terminalLine(overview.name)} (shortname: ${terminalLine(overview.shortname)})`
+    : terminalLine(overview.name);
+  const lines = [bold(cyan(title)) + "  " + dim(meta)];
+
+  const schemaDesc = overview.configSchema && typeof overview.configSchema.description === "string"
+    ? terminalLine(overview.configSchema.description)
+    : undefined;
+  if (schemaDesc) lines.push(schemaDesc);
+  if (overview.provides.length) {
+    lines.push(dim(`Provides: ${overview.provides.map(terminalLine).join(", ")}`));
+  }
+  lines.push("", "This plugin has no CLI subcommands. Manage it through Core configuration.");
+
+  if (overview.displays?.length) {
+    lines.push("", bold("Status"));
+    const pairs = overview.displays.map((item) => {
+      const text = item.tone === "danger"
+        ? formatCliBadge(ui, item.text, "danger")
+        : item.tone === "warning"
+          ? formatCliBadge(ui, item.text, "warning")
+          : terminalLine(item.text);
+      return [item.title, text] as const;
+    });
+    lines.push(formatCliKeyValues(ui, pairs, "  "));
+  }
+
+  const properties = overview.configSchema &&
+    typeof overview.configSchema.properties === "object" &&
+    overview.configSchema.properties !== null &&
+    !Array.isArray(overview.configSchema.properties)
+    ? Object.entries(overview.configSchema.properties as Record<string, unknown>)
+    : [];
+  if (properties.length) {
+    const pad = Math.max(13, ...properties.map(([key]) => terminalLine(key).length + 2));
+    lines.push("", bold("Configuration"));
+    for (const [key, raw] of properties) {
+      const prop = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+      const desc = typeof prop.title === "string"
+        ? prop.title
+        : typeof prop.description === "string"
+          ? prop.description
+          : "";
+      const type = typeof prop.type === "string"
+        ? prop.type
+        : Array.isArray(prop.type)
+          ? prop.type.filter((item): item is string => typeof item === "string").join("|")
+          : "";
+      const detail = [desc, type ? dim(`(${type})`) : ""].filter(Boolean).join(" ");
+      lines.push(`  ${cyan(terminalLine(key).padEnd(pad))}${detail}`);
+    }
+  }
+
+  if (overview.actions?.length) {
+    const pad = Math.max(13, ...overview.actions.map((item) => terminalLine(item.title).length + 2));
+    lines.push("", bold("Actions (UI)"));
+    for (const action of overview.actions) {
+      const hint = action.description ? terminalLine(action.description) : "";
+      lines.push(`  ${cyan(terminalLine(action.title).padEnd(pad))}${hint}`);
+    }
+  }
+
+  lines.push(
+    "",
+    bold("Commands"),
+    `  ${bold(`windline config show ${terminalLine(overview.name)}`)}`,
+    `    Show the current config table`,
+    `  ${bold(`windline config set ${terminalLine(overview.name)}`)} ${dim("<key> <value>")}`,
+    `    Set a configuration value`,
+    `  ${bold(`windline config unset ${terminalLine(overview.name)}`)} ${dim("<key>")}`,
+    `    Remove a configuration value`,
+  );
+  if (overview.configSchema) {
+    lines.push(
+      `  ${bold(`windline schema ${terminalLine(overview.name)}`)}`,
+      `    Print the full JSON configuration schema`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export function createPluginCliHost(options: PluginCliHostOptions = {}): PluginCliHost {
   const ui = options.ui ?? createUi();
   const frozenUi: CliUi = Object.freeze({

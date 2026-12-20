@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { CliDocSpec, CliPrompts } from "@windline/sdk";
 import { runCli } from "../src/cli";
 import { PromptCancelled } from "../src/cli-prompts";
@@ -213,5 +215,62 @@ test("Core passes a frozen PluginCliHost to plugin run and handles prompt cancel
     };
     expect(await runCli(["plugin", "d", "cancel"], io, { home, interactive: true, ui, pluginPrompts: cancellingPrompts })).toBe(130);
     expect(err).toEqual(["Cancelled."]);
+  });
+});
+
+test("Core renders a read-only overview on --help or interactive bare run for plugins without a run entrypoint", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    await writePlugin(home, "config-only", {
+      shortname: "cfg",
+      displayName: "Config Only",
+      provides: ["tools@1"],
+      config: {
+        type: "object",
+        description: "Example config-only plugin.",
+        properties: {
+          timeoutMs: { type: "integer", title: "Timeout in ms" },
+        },
+      },
+    }, `
+      export default {
+        init() {},
+        scopes: { "tools@1": { listTools() { return []; } } },
+        config: {
+          describe() {
+            return {
+              displays: [{ title: "Connection", text: "Offline", tone: "warning" }],
+              actions: [{ id: "reconnect", title: "Reconnect", description: "Reconnect to the backend" }],
+            };
+          },
+        },
+      };
+    `);
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (line: string) => out.push(line), err: (line: string) => err.push(line) };
+    const ui = plainUi();
+
+    expect(await runCli(["plugin", "cfg", "--help"], io, { home, interactive: false, ui })).toBe(0);
+    expect(out[0]).toContain("Config Only  config-only (shortname: cfg)");
+    expect(out[0]).toContain("Provides: tools@1");
+    expect(out[0]).toContain("Connection");
+    expect(out[0]).toContain("Offline");
+    expect(out[0]).toContain("timeoutMs");
+    expect(out[0]).toContain("Reconnect");
+    expect(out[0]).toContain("windline config show config-only");
+    expect(out[0]).toContain("windline schema config-only");
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+
+    out.length = 0;
+    expect(await runCli(["plugin", "cfg"], io, { home, interactive: true, ui })).toBe(0);
+    expect(out[0]).toContain("Config Only  config-only (shortname: cfg)");
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+
+    err.length = 0;
+    expect(await runCli(["plugin", "run", "config-only"], io, { home, interactive: false, ui })).toBe(1);
+    expect(err[0]).toContain('Plugin "config-only" does not define a run command.');
+    expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
   });
 });
