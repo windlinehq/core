@@ -55,6 +55,7 @@ The context passed to `init` contains:
 - `scopes` (`providers(ref)`, `call(ref, providerName, method, ...args)`, `as(suffix)`)
 - `permissions` (`check(...)`, `checkBoth(...)`, `mintTokenNode(...)`, plus permission-gated admin helpers for users, groups, principals, auth attachments, grants, and denies)
 - `tokens` (`mint(...)`, `verify(...)`, `revoke(...)`, `revokeProviderTokens(...)`, `signDelegation(...)`, `verifyDelegation(...)`, `revokeDelegation(...)`)
+- `cliInvocation` (optional boolean, set to `true` only when Core starts specifically to dispatch a CLI plugin command)
 - `emit(ref, event, data, run?, options?)`
 
 Plugin authors can import these types from `@windline/sdk`.
@@ -73,8 +74,8 @@ declarations, config schema validation, and `init`, then continues starting
 eligible plugins.
 
 `startCore(options)` accepts `home`, `log`, `checkTimeoutMs`,
-`scopeCallTimeoutMs`, `tokenDefaultTtlMs`, `tokenMaxTtlMs`, and `now`. It
-returns the resolved `home`, `dbPath`, started `plugins`, `rejected`,
+`scopeCallTimeoutMs`, `tokenDefaultTtlMs`, `tokenMaxTtlMs`, `now`, and
+`cliInvocation`. It returns the resolved `home`, `dbPath`, started `plugins`, `rejected`,
 `crashed`, `unloadErrors`, scope registry lookups, host `permissions` and
 `tokens` handles, `getRootCliToken()`, `runPlugin(name, args)`, `stop()`,
 `unload(name, reason?)`, `mia(name, reason)`, and `crash(name, reason)`.
@@ -285,6 +286,15 @@ optional in plugin code and fall back to plain stdout/stderr output and
 non-interactive argument parsing so the plugin still runs on older Core builds.
 Plugins without a `run` method still get a read-only overview from Core when
 invoked with `--help` (or with no arguments on a TTY).
+
+When the CLI starts Core to dispatch a plugin command (whether typed directly or
+selected through interactive prompts), Core sets `context.cliInvocation = true`
+on every started plugin's context. Runtime starts (`windline runtime`) and
+programmatic `startCore()` calls leave `cliInvocation` unset. Plugins that bind
+network listeners, open upstream event streams, or run background schedulers
+should check `context.cliInvocation` in `init` so CLI invocations do not collide
+with or duplicate work owned by a running runtime, while keeping `run()` and
+cleanup hooks operational.
 
 Core emits three built-in lifecycle events with payload
 `{ plugin, scopes, severity: "fatal" | "minor", reason }`:

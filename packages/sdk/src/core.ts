@@ -302,6 +302,8 @@ export interface PluginContext {
   readonly pluginMetadata?: (name: string) => PluginMetadata | undefined;
   readonly permissions: PermissionsHandle;
   readonly tokens: TokensHandle;
+  /** True when Core starts specifically to dispatch a CLI plugin command. */
+  readonly cliInvocation?: boolean;
   log(message: string): void;
   scope(ref: ScopeRef): ScopeHandle;
   emit<Data, Result = undefined>(

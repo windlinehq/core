@@ -28,7 +28,11 @@ test("runtime starts inline once per home, restarts in order and stops even with
       import { appendFileSync } from "node:fs";
       const log = event => appendFileSync(${JSON.stringify(log)}, event + " " + process.pid + "\\n");
       export default {
-        init() { log("init"); setInterval(() => {}, 1000); },
+        init(ctx) {
+          if ("cliInvocation" in ctx) throw new Error("Runtime start must not set cliInvocation.");
+          log("init");
+          setInterval(() => {}, 1000);
+        },
         async unload() { await Bun.sleep(50); log("unload"); }
       };
     `);

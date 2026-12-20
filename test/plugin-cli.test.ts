@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CliDocSpec, CliPrompts } from "@windline/sdk";
 import { runCli } from "../src/cli";
-import { PromptCancelled } from "../src/cli-prompts";
+import { PromptCancelled, type Prompts } from "../src/cli-prompts";
+import { startCore } from "../src/core";
 import { ensureHome } from "../src/home";
 import {
   browsePluginMenu,
@@ -275,5 +277,98 @@ test("Core renders a read-only overview on --help or interactive bare run for pl
     expect(await runCli(["plugin", "run", "config-only"], io, { home, interactive: false, ui })).toBe(1);
     expect(err[0]).toContain('Plugin "config-only" does not define a run command.');
     expect(existsSync(join(home, "data", "root-cli.token"))).toBe(false);
+  });
+});
+
+test("Core sets context.cliInvocation only for CLI plugin dispatches (direct, menu-completed, overview) and omits it for programmatic starts", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    await writePlugin(home, "target", { shortname: "t" }, `
+      import { writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      let seenInit;
+      let hasProp = false;
+      export default {
+        init(ctx) {
+          seenInit = ctx.cliInvocation;
+          hasProp = "cliInvocation" in ctx;
+          writeFileSync(join(ctx.dataDir, "init.json"), JSON.stringify({ cliInvocation: seenInit, hasProp }));
+        },
+        run({ context, cli }) {
+          cli?.io.out(JSON.stringify({ init: seenInit, run: context.cliInvocation, hasProp }));
+          return 0;
+        },
+      };
+    `);
+    await writePlugin(home, "sibling", { shortname: "s" }, `
+      import { writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      export default {
+        init(ctx) {
+          writeFileSync(join(ctx.dataDir, "init.json"), JSON.stringify({
+            cliInvocation: ctx.cliInvocation,
+            hasProp: "cliInvocation" in ctx,
+          }));
+        },
+      };
+    `);
+
+    const readMarker = async (plugin: string) =>
+      JSON.parse(await readFile(join(home, "data", plugin, "init.json"), "utf8")) as {
+        cliInvocation?: boolean;
+        hasProp: boolean;
+      };
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (line: string) => out.push(line), err: (line: string) => err.push(line) };
+    const ui = plainUi();
+
+    // 1. Direct plugin command
+    expect(await runCli(["plugin", "t", "check"], io, { home, interactive: false, ui })).toBe(0);
+    expect(JSON.parse(out.at(-1)!)).toEqual({ init: true, run: true, hasProp: true });
+    expect(await readMarker("target")).toEqual({ cliInvocation: true, hasProp: true });
+    expect(await readMarker("sibling")).toEqual({ cliInvocation: true, hasProp: true });
+
+    // 2. Interactive menu-completed plugin command (empty initial args, simulating menu launch)
+    out.length = 0;
+    const menuAnswers = ["plugin", "run", "target"];
+    const menuPrompts: Prompts = {
+      async select(_message, options) {
+        const next = menuAnswers.shift()!;
+        expect(options.map((option) => String(option.value))).toContain(next);
+        return next;
+      },
+      async text() { return ""; },
+      async confirm() { return false; },
+    };
+    expect(await runCli([], io, { home, interactive: true, ui, prompts: menuPrompts })).toBe(0);
+    expect(menuAnswers).toEqual([]);
+    expect(JSON.parse(out.at(-1)!)).toEqual({ init: true, run: true, hasProp: true });
+    expect(await readMarker("sibling")).toEqual({ cliInvocation: true, hasProp: true });
+
+    // 3. Read-only overview for plugin without run entrypoint
+    out.length = 0;
+    expect(await runCli(["plugin", "s", "--help"], io, { home, interactive: false, ui })).toBe(0);
+    expect(await readMarker("target")).toEqual({ cliInvocation: true, hasProp: true });
+    expect(await readMarker("sibling")).toEqual({ cliInvocation: true, hasProp: true });
+
+    // 4. Programmatic startCore leaves cliInvocation unset
+    const programmatic = await startCore({ home, log() {} });
+    try {
+      expect(await readMarker("target")).toEqual({ hasProp: false });
+      expect(await readMarker("sibling")).toEqual({ hasProp: false });
+    } finally {
+      await programmatic.stop();
+    }
+
+    // 5. Explicit cliInvocation: false also leaves cliInvocation unset
+    const explicitFalse = await startCore({ home, log() {}, cliInvocation: false });
+    try {
+      expect(await readMarker("target")).toEqual({ hasProp: false });
+      expect(await readMarker("sibling")).toEqual({ hasProp: false });
+    } finally {
+      await explicitFalse.stop();
+    }
   });
 });

@@ -293,7 +293,7 @@ export async function runCli(
         io,
         ...(options?.pluginPrompts ? { prompts: options.pluginPrompts } : {}),
       });
-      const core = await startCore({ home, log: (line) => io.err(terminalLine(line)) });
+      const core = await startCore({ home, log: (line) => io.err(terminalLine(line)), cliInvocation: true });
       try {
         const wantsHelp =
           (pluginArgs.length === 1 && (pluginArgs[0] === "--help" || pluginArgs[0] === "-h" || pluginArgs[0] === "help")) ||

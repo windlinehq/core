@@ -37,6 +37,7 @@ export interface StartCoreOptions {
   tokenDefaultTtlMs?: number;
   tokenMaxTtlMs?: number;
   now?: () => number;
+  cliInvocation?: boolean;
 }
 
 type ValidatedPlugin = Awaited<ReturnType<typeof readPluginManifest>>;
@@ -136,6 +137,7 @@ export async function startCore(options: StartCoreOptions = {}) {
   const config = await readConfig(home);
 
   const log = options.log ?? console.error;
+  const cliInvocation = options.cliInvocation === true;
   const started = new Map<string, StartedPlugin>();
   const rejected: PluginReport[] = [];
   const crashed: PluginReport[] = [];
@@ -377,6 +379,7 @@ export async function startCore(options: StartCoreOptions = {}) {
         },
         permissions: permissionsApi,
         tokens: tokensApi,
+        ...(cliInvocation ? { cliInvocation: true } : {}),
         log(message: string) {
           checkActive();
           if (typeof message !== "string") throw new NativeTypeError("Log message must be a string.");

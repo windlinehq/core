@@ -19,6 +19,7 @@ import type {
   ModelInfo,
   ModelRef,
   PluginCliHost,
+  PluginContext,
   PluginDefinition,
   PluginMetadata,
   PluginRunInvocation,
@@ -203,8 +204,12 @@ test("type-level contract assertions compile cleanly", () => {
 
   const _optionalCliHost: AssertAssignable<undefined, PluginRunInvocation["cli"]> = true;
   const _cliHostContract: AssertAssignable<PluginCliHost | undefined, PluginRunInvocation["cli"]> = true;
+  const _optionalCliInvocation: AssertAssignable<undefined, PluginContext["cliInvocation"]> = true;
+  const _cliInvocationContract: AssertAssignable<boolean | undefined, PluginContext["cliInvocation"]> = true;
   expect(_optionalCliHost).toBe(true);
   expect(_cliHostContract).toBe(true);
+  expect(_optionalCliInvocation).toBe(true);
+  expect(_cliInvocationContract).toBe(true);
   expect(_checkAuthProvider).toBe(true);
   expect(_checkInferenceProvider).toBe(true);
   expect(_checkToolsProvider).toBe(true);
