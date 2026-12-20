@@ -40,6 +40,7 @@ export const DEFAULT_TOKEN_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TOKEN_PREFIX = "wlt_";
 const DELEGATION_PREFIX = "wld1";
 const PLUGIN_NAME_RE = /^[a-zA-Z0-9._-]+$/;
+const VERIFIED_DELEGATION_CACHE_LIMIT = 256;
 
 export interface TokenManagerOptions {
   readonly home: string;
@@ -254,8 +255,16 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
   }
 
   const { privateKey, publicKey } = loadOrCreateSigningKey(home);
+  const verifiedDelegations = new Map<string, DelegationClaims>();
 
   function verifySignature(delegation: string): DelegationClaims {
+    const cached = verifiedDelegations.get(delegation);
+    if (cached) {
+      // Refresh insertion order so the map acts as a bounded LRU.
+      verifiedDelegations.delete(delegation);
+      verifiedDelegations.set(delegation, cached);
+      return cached;
+    }
     const parts = typeof delegation === "string" ? delegation.split(".") : [];
     if (parts.length !== 3 || parts[0] !== DELEGATION_PREFIX || !parts[1] || !parts[2]) {
       throw new Error("Invalid delegation format.");
@@ -265,7 +274,15 @@ export function createTokenManager(options: TokenManagerOptions): TokenManager {
         !verify(null, Buffer.from(`${parts[0]}.${parts[1]}`, "utf8"), publicKey, signature)) {
       throw new Error("Invalid delegation signature.");
     }
-    return parseClaims(parts[1]);
+    const claims = parseClaims(parts[1]);
+    if (claims.permissions) Object.freeze(claims.permissions);
+    Object.freeze(claims);
+    if (verifiedDelegations.size >= VERIFIED_DELEGATION_CACHE_LIMIT) {
+      const oldest = verifiedDelegations.keys().next().value;
+      if (oldest !== undefined) verifiedDelegations.delete(oldest);
+    }
+    verifiedDelegations.set(delegation, claims);
+    return claims;
   }
 
   function validateTtl(ttlMs: number | undefined): number {

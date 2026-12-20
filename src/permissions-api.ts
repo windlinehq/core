@@ -9,7 +9,7 @@ import type {
   TokensHandle,
 } from "@windline/sdk";
 import { errorMessage } from "./errors";
-import { assertValidPermissionNode, mintTokenPermissionNode, nodeMatches } from "./permissions-match";
+import { assertValidPermissionNode, evaluatePermission, mintTokenPermissionNode, nodeMatches } from "./permissions-match";
 import { ROOT_USER_ID, type PermissionsStore } from "./permissions-store";
 import type { TokenManager } from "./tokens";
 
@@ -107,22 +107,28 @@ function createAuthorization(
     return { userId: verified.userId, tokenId, subset: verified.permissions, callerPrincipal: principal };
   }
 
-  function checkCallerRestriction(caller: string | undefined, node: string): string | null {
-    if (!caller) return null;
-
-    const attachedUsers = new Set([store.resolvePrincipal(caller)]);
+  function callerUsers(caller: string | undefined): readonly (string | null)[] {
+    if (!caller) return [];
+    const attachedUsers = new Set<string | null>([store.resolvePrincipal(caller)]);
     if (caller.startsWith("plugin:")) {
       for (let i = caller.indexOf(":", "plugin:".length); i !== -1; i = caller.indexOf(":", i + 1)) {
         attachedUsers.add(store.resolvePrincipal(caller.slice(0, i)));
       }
     }
+    return [...attachedUsers];
+  }
 
+  function checkCallerUsers(attachedUsers: readonly (string | null)[], node: string): string | null {
     for (const userId of attachedUsers) {
       if (userId !== null && !store.hasPermission(userId, node)) {
         return "Denied by calling plugin permissions.";
       }
     }
     return null;
+  }
+
+  function checkCallerRestriction(caller: string | undefined, node: string): string | null {
+    return checkCallerUsers(callerUsers(caller), node);
   }
 
   function actorHolds(actor: ResolvedActor, node: string): boolean {
@@ -148,49 +154,73 @@ function createAuthorization(
     }
   }
 
-  function check(input: PermissionCheckInput): PermissionCheckResult {
-    const { permission, delegation, token, principal: targetPrincipal, userId, caller } = input;
-    assertValidPermissionNode(permission);
+  type CheckSubject = Omit<PermissionCheckInput, "permission">;
+  type CheckRunner = (permission: string) => PermissionCheckResult;
+  type PermissionReader = (userId: string, permission: string) => boolean;
+
+  function prepareCheck(subject: CheckSubject, permissionReader?: PermissionReader): CheckRunner {
+    const { delegation, token, principal: targetPrincipal, userId, caller } = subject;
     if ([token, delegation, targetPrincipal].filter((value) => value !== undefined).length > 1) {
-      return freeze({ allowed: false, reason: "Conflicting permission check credentials." });
+      const denied = freeze({ allowed: false, reason: "Conflicting permission check credentials." });
+      return () => denied;
     }
     if (caller !== undefined && (typeof caller !== "string" || !caller.trim())) {
-      return freeze({ allowed: false, reason: "Invalid caller." });
+      const denied = freeze({ allowed: false, reason: "Invalid caller." });
+      return () => denied;
     }
 
-    function checkUser(targetUserId: string, targetCaller?: string): PermissionCheckResult {
-      if (!store.hasPermission(targetUserId, permission)) {
-        return freeze({ allowed: false, userId: targetUserId, reason: "Denied by user permissions." });
+    function userChecker(targetUserId: string, targetCaller?: string): CheckRunner {
+      const attachedUsers = callerUsers(targetCaller);
+      return (permission) => {
+        const hasPermission = permissionReader
+          ? permissionReader(targetUserId, permission)
+          : store.hasPermission(targetUserId, permission);
+        if (!hasPermission) {
+          return freeze({ allowed: false, userId: targetUserId, reason: "Denied by user permissions." });
+        }
+        const reason = permissionReader
+          ? attachedUsers.some((id) => id !== null && !permissionReader(id, permission))
+            ? "Denied by calling plugin permissions."
+            : null
+          : checkCallerUsers(attachedUsers, permission);
+        return reason === null
+          ? freeze({ allowed: true, userId: targetUserId })
+          : freeze({ allowed: false, userId: targetUserId, reason });
       }
-      const reason = checkCallerRestriction(targetCaller, permission);
-      return reason === null
-        ? freeze({ allowed: true, userId: targetUserId })
-        : freeze({ allowed: false, userId: targetUserId, reason });
     }
 
     if (delegation !== undefined) {
       if (caller === undefined && pluginName === undefined) {
-        return freeze({ allowed: false, reason: "Delegation requires a caller." });
+        const denied = freeze({ allowed: false, reason: "Delegation requires a caller." });
+        return () => denied;
       }
       const verifyOptions = caller !== undefined ? { expectedCaller: caller } : { expectedPlugin: pluginName };
       let verified;
       try {
         verified = tokens.verifyDelegation(delegation, verifyOptions);
       } catch (error) {
-        return freeze({ allowed: false, reason: errorMessage(error) });
+        const denied = freeze({ allowed: false, reason: errorMessage(error) });
+        return () => denied;
       }
       if (userId !== undefined && verified.userId !== userId) {
-        return freeze({ allowed: false, reason: "Delegation user does not match requested userId." });
+        const denied = freeze({ allowed: false, reason: "Delegation user does not match requested userId." });
+        return () => denied;
       }
-      if (verified.permissions !== undefined &&
-          !verified.permissions.some((pattern) => nodeMatches(pattern, permission))) {
-        return freeze({
-          allowed: false,
-          userId: verified.userId,
-          reason: "Permission is outside the delegation subset.",
-        });
+      const checkUser = userChecker(verified.userId, caller ?? principal);
+      const subset = verified.permissions;
+      if (subset !== undefined) {
+        return (permission) => {
+          if (!subset.some((pattern) => nodeMatches(pattern, permission))) {
+            return freeze({
+              allowed: false,
+              userId: verified.userId,
+              reason: "Permission is outside the delegation subset.",
+            });
+          }
+          return checkUser(permission);
+        };
       }
-      return checkUser(verified.userId, caller ?? principal);
+      return checkUser;
     }
 
     if (token !== undefined) {
@@ -198,40 +228,54 @@ function createAuthorization(
       try {
         verified = tokens.verify(token);
       } catch (error) {
-        return freeze({ allowed: false, reason: errorMessage(error) });
+        const denied = freeze({ allowed: false, reason: errorMessage(error) });
+        return () => denied;
       }
       if (userId !== undefined && verified.userId !== userId) {
-        return freeze({ allowed: false, reason: "Token user does not match requested userId." });
+        const denied = freeze({ allowed: false, reason: "Token user does not match requested userId." });
+        return () => denied;
       }
-      return checkUser(verified.userId, caller ?? principal);
+      return userChecker(verified.userId, caller ?? principal);
     }
 
     if (targetPrincipal !== undefined) {
       const attachedUserId = store.resolvePrincipal(targetPrincipal);
       if (!attachedUserId) {
-        return freeze({ allowed: false, reason: "Principal is not attached to any user." });
+        const denied = freeze({ allowed: false, reason: "Principal is not attached to any user." });
+        return () => denied;
       }
       if (userId !== undefined && attachedUserId !== userId) {
-        return freeze({ allowed: false, reason: "Principal user does not match requested userId." });
+        const denied = freeze({ allowed: false, reason: "Principal user does not match requested userId." });
+        return () => denied;
       }
-      const result = checkUser(attachedUserId, targetPrincipal);
-      if (!result.allowed || caller === undefined) return result;
-      return checkUser(attachedUserId, caller);
+      const checkPrincipal = userChecker(attachedUserId, targetPrincipal);
+      if (caller === undefined) return checkPrincipal;
+      const checkCaller = userChecker(attachedUserId, caller);
+      return (permission) => {
+        const result = checkPrincipal(permission);
+        return result.allowed ? checkCaller(permission) : result;
+      };
     }
 
     if (userId !== undefined) {
       if (!store.getUser(userId)) {
-        return freeze({ allowed: false, reason: "User does not exist." });
+        const denied = freeze({ allowed: false, reason: "User does not exist." });
+        return () => denied;
       }
-      return checkUser(userId, caller);
+      return userChecker(userId, caller);
     }
 
     throw new Error("Permission check requires one of delegation, token, principal, or userId.");
   }
 
-  function subjectToCheckInput(subject: PermissionCheckSubject, permission: string): PermissionCheckInput {
+  function check(input: PermissionCheckInput): PermissionCheckResult {
+    assertValidPermissionNode(input.permission);
+    const { permission, ...subject } = input;
+    return prepareCheck(subject)(permission);
+  }
+
+  function subjectToCheckSubject(subject: PermissionCheckSubject): CheckSubject {
     return {
-      permission,
       userId: subject.userId,
       principal: subject.principal,
       token: subject.token,
@@ -264,11 +308,28 @@ function createAuthorization(
     assertSubjectObject(second, "second");
 
     let resolvedUserIds: readonly [string, string] | undefined;
+    const snapshots = new Map<string, { exists: boolean; allow: string[]; deny: string[] }>();
+    const permissionReader: PermissionReader = (userId, node) => {
+      let snapshot = snapshots.get(userId);
+      if (!snapshot) {
+        const exists = store.getUser(userId) !== null;
+        const lists = exists && userId !== ROOT_USER_ID
+          ? store.getEffectiveLists(userId)
+          : { allow: [], deny: [] };
+        snapshot = { exists, allow: lists.allow, deny: lists.deny };
+        snapshots.set(userId, snapshot);
+      }
+      return snapshot.exists && evaluatePermission(userId, node, snapshot.allow, snapshot.deny);
+    };
+    let firstCheck: CheckRunner | undefined;
+    let secondCheck: CheckRunner | undefined;
 
     for (let i = 0; i < nodes.length; i++) {
       const permission = nodes[i];
-      const firstResult = check(subjectToCheckInput(first, permission));
-      const secondResult = check(subjectToCheckInput(second, permission));
+      firstCheck ??= prepareCheck(subjectToCheckSubject(first), permissionReader);
+      const firstResult = firstCheck(permission);
+      secondCheck ??= prepareCheck(subjectToCheckSubject(second), permissionReader);
+      const secondResult = secondCheck(permission);
 
       if (!firstResult.allowed && firstResult.userId === undefined) {
         return freeze({ allowed: false, reason: firstResult.reason });
