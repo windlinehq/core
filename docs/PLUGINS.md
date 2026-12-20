@@ -113,7 +113,7 @@ diagnostics.
 The SDK exports a read-only `scopes` catalog. Each entry has `name`, `version`,
 and `cardinality`:
 
-- Single-provider (`"single"`): `agent@1`, `context@1`, `triggers@1`.
+- Single-provider (`"single"`): `agent@1`, `context@1`.
 - Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`.
 
 An unlisted scope name defaults to `"single"`. Cardinality applies to the scope
@@ -266,8 +266,8 @@ directory.
   every listed node under the same single-user rules (deny lists, group grants,
   caller restrictions, and single-hop delegation subsets). Failed credentials
   return `{ allowed: false, reason }` instead of throwing; permission denials
-  also include `deniedUserId` and `deniedPermission`. Triggers should call
-  `checkBoth` at trigger creation and again at fire time with the session write
+  also include `deniedUserId` and `deniedPermission`. Background plugins should call
+  `checkBoth` when scheduling and again at delivery with the session write
   node plus the action's permission nodes.
 
 ## Lifecycle and built-in events

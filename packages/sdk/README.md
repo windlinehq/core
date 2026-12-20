@@ -16,15 +16,25 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Migrating to 0.4.0
+
+Scheduling is plugin-owned. The triggers scope, its events and its permission helpers
+have been removed. Use Agent's `sendMessage`, `sendInterruption` or `runToolInSession`
+with a delegation or a `backgroundContext` of type `BackgroundExecutionContext`.
+The background fields are now `backgroundId`, `backgroundOwnerUserId` and `grantId`.
+Grant `agent.background.execute` only to trusted plugins that enforce their own
+stored grants. Existing trigger permissions do not transfer. Upgrade Agent alongside the SDK.
+Tool providers that require owner input should check both the Agent caller and
+`request.ownerInitiated === true`.
+
 ## Scopes
 
-The exported `scopes` catalog is deeply frozen and lists all seven `@1` scopes with their cardinality:
+The exported `scopes` catalog is deeply frozen and lists all six `@1` scopes with their cardinality:
 
 | Scope | Cardinality | Role |
 | --- | --- | --- |
 | `agent@1` | `single` | Projects, sessions, canonical transcripts, turns, tool orchestration, compaction, and user interactions |
 | `context@1` | `single` | System prompt entries, instruction file loading, skills, metadata-only decorators, transform rules, and budget math |
-| `triggers@1` | `single` | Scheduled, event-driven, and external session-attached triggers |
 | `auth@1` | `multiple` | User sign-in flows and external identity attachment |
 | `inference@1` | `multiple` | Stateless model inference (`run()` with plain messages or `ContextHandoff`), model discovery, and capabilities |
 | `tools@1` | `multiple` | Tool discovery, schema definition, and invocation |
@@ -139,7 +149,7 @@ still defines the stored value. Upgrade Core to pass the new metadata to clients
 
 ## Titled interruptions
 
-The optional `agent@1` method `sendInterruption({ sessionId, title, content, delegation }, opts)` starts an untrusted internal turn and interrupts active work. It accepts the same streaming options and returns the same receipt as `sendMessage`. A provisioned trigger can supply `triggerContext` in place of a delegation. Use `interruptSession` for cancellation without a new turn.
+The optional `agent@1` method `sendInterruption({ sessionId, title, content, delegation }, opts)` starts an untrusted internal turn and interrupts active work. It accepts the same streaming options and returns the same receipt as `sendMessage`. A provisioned background plugin can supply `backgroundContext` in place of a delegation. Use `interruptSession` for cancellation without a new turn.
 
 When a transcript message has an `interruption`, display its title and content once, separately from the assistant reply. Treat both strings as untrusted text. The original `parts` remain available to inference and older clients. Background completions can include a `level` and a `source` with job or subagent identifiers.
 

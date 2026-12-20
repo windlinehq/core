@@ -130,7 +130,7 @@ Old versions are supported through an **adapter pattern**:
 
 Scope metadata in `@windline/sdk` declares each scope's cardinality:
 
-- Single-provider (`"single"`): `agent@1`, `context@1`, `triggers@1`. Scopes not listed in the catalog also default to `"single"`. If two plugins provide the same single-provider scope (at any version), boot fails naming both plugins before any import or init.
+- Single-provider (`"single"`): `agent@1`, `context@1`. Scopes not listed in the catalog also default to `"single"`. If two plugins provide the same single-provider scope (at any version), boot fails naming both plugins before any import or init.
 - Multi-provider (`"multiple"`): `auth@1`, `inference@1`, `tools@1`, `secret@1`. Multiple providers may run side by side.
 
 Consumers call single-provider scopes through `context.scope(ref).call(method, ...args)` and address multi-provider scopes through `context.scopes.providers(ref)` (stably sorted by plugin name) and `context.scopes.call(ref, providerName, method, ...args)`. Calling a multi-provider scope without a provider name fails with an error. Both handles support `.as(suffix)` for nested caller principals.
@@ -311,7 +311,7 @@ Core owns users, groups, principal attachments, auth attachments, allow and deny
 - A user's valid login token authorizes core to sign an Ed25519 delegation (`wld1.<payload>.<signature>`) via `context.tokens.signDelegation(...)`, naming a plugin and optional permission subset and expiry (capped to the signing token's expiry). The signing key is stored at `data/core-delegation.key` with mode `0o600`.
 - Any plugin verifies a delegation through `context.tokens.verifyDelegation(...)` or `context.permissions.check(...)`. Verification checks the signature, expiry, revocation, user existence, and delegated plugin or caller match. A plugin cannot mint a delegation for a user without that user's valid token and cannot forge `root`.
 - Cross-plugin permission checks consider both the verified user and any user attached to the calling plugin principal.
-- For actions involving two users (such as a trigger whose owner differs from the target session owner), `context.permissions.checkBoth({ permissions, first, second })` checks that both subjects hold every listed permission node under the same single-user rules (deny lists, group grants, caller restrictions, and single-hop delegation subsets). Trigger plugins call `checkBoth` at trigger creation and again at fire time with the session write node plus the action's permission nodes.
+- For actions involving two users (such as a background job whose owner differs from the target session owner), `context.permissions.checkBoth({ permissions, first, second })` checks that both subjects hold every listed permission node under the same single-user rules (deny lists, group grants, caller restrictions, and single-hop delegation subsets). Background plugins call `checkBoth` when scheduling and again at delivery with the session write node plus the action's permission nodes.
 
 ## 9. Trust model
 

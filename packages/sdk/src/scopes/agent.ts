@@ -128,7 +128,7 @@ export interface Message {
   untrusted?: boolean;
   caller: string;
   ownerUserId: string;
-  triggerOwnerUserId?: string;
+  backgroundOwnerUserId?: string;
   runId?: RunId;
   /** When present, render this instead of the model-facing parts. */
   interruption?: AgentInterruption;
@@ -148,8 +148,8 @@ export interface RunRecord {
   status: RunStatus;
   outcome?: RunOutcome;
   ownerUserId: string;
-  triggerOwnerUserId?: string;
-  triggerId?: string;
+  backgroundOwnerUserId?: string;
+  backgroundId?: string;
   grantId?: string;
   caller: string;
   untrusted?: boolean;
@@ -228,11 +228,11 @@ export type TurnDeltaMeta =
   | { type: "usage"; usage: TokenUsage }
   | { type: "compaction"; compactionId: CompactionId; owner: "harness"; provider: string; trigger: "provider" };
 
-/** Context supplied by triggers@1 when executing a trigger action in an attached session. */
-export interface TriggerExecutionContext {
-  triggerId: string;
+/** Limits supplied by an authorized background caller for a session-bound run. */
+export interface BackgroundExecutionContext {
+  backgroundId: string;
   grantId: string;
-  triggerOwnerUserId: string;
+  backgroundOwnerUserId: string;
   allowedPermissions: readonly string[];
   deniedPermissions?: readonly string[];
 }
@@ -404,7 +404,7 @@ export interface SendMessageInput {
   outputSchema?: JsonSchema;
   headers?: Record<string, string>;
   delegation?: DelegationProof;
-  triggerContext?: TriggerExecutionContext;
+  backgroundContext?: BackgroundExecutionContext;
   parentRunId?: RunId;
 }
 
@@ -413,7 +413,7 @@ export interface SendInterruptionInput {
   title: string;
   content: string;
   delegation?: DelegationProof;
-  triggerContext?: TriggerExecutionContext;
+  backgroundContext?: BackgroundExecutionContext;
 }
 
 export interface SendMessageOptions {
@@ -435,7 +435,7 @@ export interface RunToolInSessionInput {
   delivery?: DeliveryMode;
   timeoutMs?: number;
   delegation?: DelegationProof;
-  triggerContext?: TriggerExecutionContext;
+  backgroundContext?: BackgroundExecutionContext;
 }
 
 export interface RunToolInSessionResult {
@@ -713,7 +713,7 @@ export interface AgentTurnStartEvent {
   untrusted?: boolean;
   metadata?: Record<string, unknown>;
   ownerUserId: string;
-  triggerOwnerUserId?: string;
+  backgroundOwnerUserId?: string;
   caller: string;
 }
 
@@ -746,7 +746,7 @@ export interface AgentRunEndedEvent {
   errorCode?: string;
   endedAt: string;
   ownerUserId: string;
-  triggerOwnerUserId?: string;
+  backgroundOwnerUserId?: string;
   caller: string;
 }
 
@@ -762,7 +762,7 @@ export interface AgentToolRunEvent {
   timeoutMs?: number;
   metadata?: Record<string, unknown>;
   ownerUserId: string;
-  triggerOwnerUserId?: string;
+  backgroundOwnerUserId?: string;
   caller: string;
 }
 

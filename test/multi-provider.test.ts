@@ -48,7 +48,7 @@ test("two providers of each multi-provider scope start together", async () => {
   });
 });
 
-test.each(["triggers@1", "unlisted@1"] as const)("duplicate providers for %s fail before import", async (ref) => {
+test.each(["context@1", "unlisted@1"] as const)("duplicate providers for %s fail before import", async (ref) => {
   await withTempHome(async (home) => {
     const imported: string[] = [];
     const probe = Symbol.for(`windline.test.duplicate-import.${ref}`);

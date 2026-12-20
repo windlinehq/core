@@ -50,6 +50,8 @@ export interface ToolExecutionContext {
 }
 
 export interface ToolInvocationRequest {
+  /** Set only by Agent for trusted input from the session owner. Verify the stamped caller first. */
+  ownerInitiated?: boolean;
   callId: ToolCallId;
   name: ToolName;
   input: unknown;

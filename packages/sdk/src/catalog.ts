@@ -12,7 +12,6 @@ export type EventScopeRef = ScopeRef | "core";
 export const SCOPE_REFS = Object.freeze({
   agent: "agent@1",
   context: "context@1",
-  triggers: "triggers@1",
   auth: "auth@1",
   inference: "inference@1",
   tools: "tools@1",
@@ -32,7 +31,6 @@ export type CoreLifecycleEventKey = (typeof CORE_LIFECYCLE_EVENTS)[keyof typeof 
 export const scopes: readonly Readonly<ScopeMetadata>[] = Object.freeze([
   Object.freeze({ name: "agent", version: 1, cardinality: "single" as const }),
   Object.freeze({ name: "context", version: 1, cardinality: "single" as const }),
-  Object.freeze({ name: "triggers", version: 1, cardinality: "single" as const }),
   Object.freeze({ name: "auth", version: 1, cardinality: "multiple" as const }),
   Object.freeze({ name: "inference", version: 1, cardinality: "multiple" as const }),
   Object.freeze({ name: "tools", version: 1, cardinality: "multiple" as const }),

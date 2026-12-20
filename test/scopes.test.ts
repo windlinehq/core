@@ -64,7 +64,6 @@ test("exports an immutable SDK scope catalog", () => {
   expect(scopes).toEqual([
     { name: "agent", version: 1, cardinality: "single" },
     { name: "context", version: 1, cardinality: "single" },
-    { name: "triggers", version: 1, cardinality: "single" },
     { name: "auth", version: 1, cardinality: "multiple" },
     { name: "inference", version: 1, cardinality: "multiple" },
     { name: "tools", version: 1, cardinality: "multiple" },

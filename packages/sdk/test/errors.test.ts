@@ -7,7 +7,6 @@ import {
   SECRET_ERROR_CODES,
   SecretError,
   TOOL_ERROR_CODES,
-  TRIGGER_ERROR_CODES,
   isConfigValidationError,
   isContextBudgetError,
   isSecretError,
@@ -67,12 +66,6 @@ test("error code maps are frozen and contain all contract error codes", () => {
 
   expect(Object.isFrozen(CONTEXT_ERROR_CODES)).toBe(true);
   expect(CONTEXT_ERROR_CODES.CONTEXT_BUDGET_EXCEEDED).toBe("CONTEXT_BUDGET_EXCEEDED");
-
-  expect(Object.isFrozen(TRIGGER_ERROR_CODES)).toBe(true);
-  expect(TRIGGER_ERROR_CODES).toEqual({
-    CASCADE_LIMIT_EXCEEDED: "cascade_limit_exceeded",
-    OVERLAP_SKIPPED: "overlap_skipped",
-  });
 });
 
 test("ContextBudgetError preserves diagnostic fields and matches type guard", () => {

@@ -20,7 +20,7 @@ export const REASONING_EFFORTS = Object.freeze([
   "max",
 ] as const);
 
-/** Message and tool execution delivery modes shared across agent@1 and triggers@1. */
+/** Message and tool execution delivery modes for agent@1. */
 export type DeliveryMode = "queue" | "interrupt";
 
 export const DELIVERY_MODES = Object.freeze([

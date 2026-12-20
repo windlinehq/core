@@ -4,13 +4,11 @@ import { CONTEXT_EDITABLE_FIELDS, type ContextEventMap, type ContextScope, type 
 import { INFERENCE_EDITABLE_FIELDS, type InferenceEventMap, type InferenceScope, type InferenceScopeProvider } from "./inference.js";
 import { SECRET_EDITABLE_FIELDS, type SecretEventMap, type SecretScopeMethods, type SecretScopeProvider } from "./secret.js";
 import { TOOLS_EDITABLE_FIELDS, type ToolsEventMap, type ToolsScope, type ToolsScopeProvider } from "./tools.js";
-import { TRIGGERS_EDITABLE_FIELDS, type TriggersEventMap, type TriggersScope, type TriggersScopeProvider } from "./triggers.js";
 
 /** Maps each known @1 scope ref to its consumer-facing method interface. */
 export interface ScopeContractMap {
   "agent@1": AgentScope;
   "context@1": ContextScope;
-  "triggers@1": TriggersScope;
   "auth@1": AuthScope;
   "inference@1": InferenceScope;
   "tools@1": ToolsScope;
@@ -21,7 +19,6 @@ export interface ScopeContractMap {
 export interface ScopeProviderMap {
   "agent@1": AgentScopeProvider;
   "context@1": ContextScopeProvider;
-  "triggers@1": TriggersScopeProvider;
   "auth@1": AuthScopeProvider;
   "inference@1": InferenceScopeProvider;
   "tools@1": ToolsScopeProvider;
@@ -32,7 +29,6 @@ export interface ScopeProviderMap {
 export interface ScopeEventMap {
   "agent@1": AgentEventMap;
   "context@1": ContextEventMap;
-  "triggers@1": TriggersEventMap;
   "auth@1": AuthEventMap;
   "inference@1": InferenceEventMap;
   "tools@1": ToolsEventMap;
@@ -43,7 +39,6 @@ export interface ScopeEventMap {
 export const SCOPE_EDITABLE_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ...AGENT_EDITABLE_FIELDS,
   ...CONTEXT_EDITABLE_FIELDS,
-  ...TRIGGERS_EDITABLE_FIELDS,
   ...AUTH_EDITABLE_FIELDS,
   ...INFERENCE_EDITABLE_FIELDS,
   ...TOOLS_EDITABLE_FIELDS,

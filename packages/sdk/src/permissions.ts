@@ -173,7 +173,7 @@ export const agentPermissions = Object.freeze({
   projectsWrite: "agent.projects.write",
   sessionsAll: "agent.sessions.*",
   sessionsCreate: "agent.sessions.create",
-  triggersExecute: "agent.triggers.execute",
+  backgroundExecute: "agent.background.execute",
   subagentsSpawn: "agent.subagents.spawn",
   messagesSearch: "agent.messages.search",
   sessionRead(sessionId: string): string {
@@ -256,15 +256,6 @@ export const toolsPermissions = Object.freeze({
   manage: "tools.manage",
 } as const);
 
-export const triggersPermissions = Object.freeze({
-  all: "triggers.*",
-  create: "triggers.create",
-  read: "triggers.read",
-  manage: "triggers.manage",
-  fire: "triggers.fire",
-  externalDeliver: "triggers.external.deliver",
-} as const);
-
 export const configPermissions = Object.freeze({
   all: "config.*",
   pluginsAll(plugin: string): string {
@@ -292,6 +283,5 @@ export const permissions = Object.freeze({
   inference: inferencePermissions,
   secret: secretPermissions,
   tools: toolsPermissions,
-  triggers: triggersPermissions,
   config: configPermissions,
 } as const);

@@ -17,7 +17,6 @@ import {
   secretPermissions,
   configPermissions,
   toolsPermissions,
-  triggersPermissions,
 } from "../src/index.js";
 
 test("canonical segment encoding preserves [a-zA-Z0-9-] and escapes other UTF-8 bytes", () => {
@@ -106,7 +105,7 @@ test("scope permission node helpers produce valid nodes", () => {
     agentPermissions.projectsWrite,
     agentPermissions.sessionsAll,
     agentPermissions.sessionsCreate,
-    agentPermissions.triggersExecute,
+    agentPermissions.backgroundExecute,
     agentPermissions.subagentsSpawn,
     agentPermissions.messagesSearch,
     agentPermissions.sessionRead("sess_123-abc"),
@@ -133,12 +132,6 @@ test("scope permission node helpers produce valid nodes", () => {
     toolsPermissions.runsManage,
     toolsPermissions.manage,
 
-    triggersPermissions.all,
-    triggersPermissions.create,
-    triggersPermissions.read,
-    triggersPermissions.manage,
-    triggersPermissions.fire,
-    triggersPermissions.externalDeliver,
 
     configPermissions.all,
     configPermissions.pluginsAll("windline-anthropic"),
@@ -191,7 +184,6 @@ test("scope permission node helpers produce valid nodes", () => {
   expect(permissions.inference).toBe(inferencePermissions);
   expect(permissions.secret).toBe(secretPermissions);
   expect(permissions.tools).toBe(toolsPermissions);
-  expect(permissions.triggers).toBe(triggersPermissions);
   expect(permissions.config).toBe(configPermissions);
   expect(permissions.auth).toBe(authPermissions);
   expect(permissions.core).toBe(corePermissions);

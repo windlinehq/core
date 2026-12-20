@@ -6,6 +6,7 @@ import type {
   Message,
   SendInterruptionInput,
   AuthScopeProvider,
+  BackgroundExecutionContext,
   CallInfo,
   ConfigPatch,
   ConfigField,
@@ -22,6 +23,7 @@ import type {
   ProjectConfigResult,
   ReasoningEffort,
   ScopeContractMap,
+  ScopeEventMap,
   ScopeImplementation,
   ScopeProviderMap,
   SecretScopeProvider,
@@ -31,7 +33,6 @@ import type {
   ToolSpecInput,
   UpdateSessionPatch,
   ToolsScopeProvider,
-  TriggersScopeProvider,
 } from "../src/index.js";
 
 // Compile-time check: every scope provider contract is assignable to ScopeImplementation.
@@ -51,13 +52,11 @@ const _optionalMessageFile: AssertAssignable<undefined, AgentScope["getMessageFi
 const _optionalGetProjectConfig: AssertAssignable<undefined, AgentScope["getProjectConfig"]> = true;
 const _optionalPatchProjectConfig: AssertAssignable<undefined, AgentScope["patchProjectConfig"]> = true;
 const _checkContextProvider: AssertAssignable<ContextScopeProvider, ScopeImplementation> = true;
-const _checkTriggersProvider: AssertAssignable<TriggersScopeProvider, ScopeImplementation> = true;
 
-// Compile-time check: ScopeContractMap and ScopeProviderMap cover all seven scopes.
+// Compile-time check: ScopeContractMap and ScopeProviderMap cover all six scopes.
 type ExpectedScopeRefs =
   | "agent@1"
   | "context@1"
-  | "triggers@1"
   | "auth@1"
   | "inference@1"
   | "tools@1"
@@ -65,6 +64,16 @@ type ExpectedScopeRefs =
 
 const _checkContractKeys: AssertAssignable<ExpectedScopeRefs, keyof ScopeContractMap> = true;
 const _checkProviderKeys: AssertAssignable<ExpectedScopeRefs, keyof ScopeProviderMap> = true;
+
+const _onlyContracts: AssertAssignable<keyof ScopeContractMap, ExpectedScopeRefs> = true;
+const _onlyProviders: AssertAssignable<keyof ScopeProviderMap, ExpectedScopeRefs> = true;
+const _onlyEvents: AssertAssignable<keyof ScopeEventMap, ExpectedScopeRefs> = true;
+const _background: BackgroundExecutionContext = {
+  backgroundId: "job", grantId: "grant", backgroundOwnerUserId: "owner", allowedPermissions: ["inference.run"],
+};
+const _backgroundInput = {
+  sessionId: "session", title: "Done", content: "Ready", backgroundContext: _background,
+} satisfies SendInterruptionInput;
 
 // Compile-time check: DeliveryMode excludes removed "steer" value.
 const _validDelivery: DeliveryMode = "queue";
@@ -188,7 +197,6 @@ test("type-level contract assertions compile cleanly", () => {
   expect(_checkSecretProvider).toBe(true);
   expect(_checkAgentProvider).toBe(true);
   expect(_checkContextProvider).toBe(true);
-  expect(_checkTriggersProvider).toBe(true);
   expect(_checkContractKeys).toBe(true);
   expect(_checkProviderKeys).toBe(true);
   expect(_validDelivery).toBe("queue");
