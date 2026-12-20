@@ -48,6 +48,14 @@ const _interruptionInput: Parameters<NonNullable<AgentScope["sendInterruption"]>
   sessionId: "parent", title: "Review finished", content: "Two changes requested.", delegation: "proof",
 } satisfies SendInterruptionInput;
 const _interruptionOutput: AssertAssignable<Message["interruption"], AgentInterruption | undefined> = true;
+const _principalRead: Parameters<AgentScope["getSession"]>[1] = { principalUserId: "writer" };
+const _principalReply: Parameters<AgentScope["respondToInteraction"]>[1] = {
+  ..._principalRead, sessionId: "session", runId: "run", approved: true,
+};
+// @ts-expect-error Session auth cannot combine the two identities.
+const _mixed: Parameters<AgentScope["getSessionMessages"]>[1] = { principalUserId: "writer", delegation: "proof" };
+// @ts-expect-error Sender authentication does not grant session administration.
+const _principalDelete: Parameters<AgentScope["deleteSession"]>[1] = _principalRead;
 const _optionalMessageFile: AssertAssignable<undefined, AgentScope["getMessageFile"]> = true;
 const _optionalGetProjectConfig: AssertAssignable<undefined, AgentScope["getProjectConfig"]> = true;
 const _optionalPatchProjectConfig: AssertAssignable<undefined, AgentScope["patchProjectConfig"]> = true;

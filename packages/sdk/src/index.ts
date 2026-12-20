@@ -316,6 +316,7 @@ export {
 export type {
   CompactionOwner,
   AgentAuthOptions,
+  AgentSessionAuth,
   ApprovalMode,
   AgentCompactEndResult,
   AgentCompactEvent,

@@ -285,6 +285,15 @@ export interface AgentAuthOptions {
   delegation: DelegationProof;
 }
 
+/**
+ * With scope("agent@1").as(sender), principalUserId pins the expected non-root
+ * user of the exact nested caller. The provider must resolve the binding itself.
+ * This alternative grants no login token or general administration access.
+ */
+export type AgentSessionAuth =
+  | (AgentAuthOptions & { principalUserId?: never })
+  | { principalUserId: string; delegation?: never };
+
 /** Saved project layer revision and this project's overrides for one plugin. */
 export interface ProjectConfigResult {
   /** Null until the project has a saved config layer. The revision covers every plugin override in that layer. */
@@ -318,6 +327,8 @@ export interface CreateSessionInput {
   title?: string;
   model?: ModelRef;
   parentSessionId?: SessionId;
+  /** See AgentSessionAuth. Mutually exclusive with other credential paths. */
+  principalUserId?: string;
   delegation?: DelegationProof;
   parentRunId?: RunId;
   metadata?: Record<string, unknown>;
@@ -362,13 +373,12 @@ export interface RewindSessionResult {
   revertedMessageIds: MessageId[];
 }
 
-export interface GetSessionMessagesOptions {
+export type GetSessionMessagesOptions = AgentSessionAuth & {
   afterSeq?: number;
   beforeSeq?: number;
   limit?: number;
   includeReverted?: boolean;
-  delegation: DelegationProof;
-}
+};
 
 export interface QueuedSessionInput {
   inputId: string;
@@ -405,6 +415,8 @@ export interface SendMessageInput {
   delivery?: DeliveryMode;
   outputSchema?: JsonSchema;
   headers?: Record<string, string>;
+  /** See AgentSessionAuth. Mutually exclusive with other credential paths. */
+  principalUserId?: string;
   delegation?: DelegationProof;
   backgroundContext?: BackgroundExecutionContext;
   parentRunId?: RunId;
@@ -449,6 +461,8 @@ export interface RunToolInSessionResult {
 }
 
 export interface GetRunOptions {
+  /** See AgentSessionAuth. Mutually exclusive with other credential paths. */
+  principalUserId?: string;
   delegation?: DelegationProof;
 }
 
@@ -497,16 +511,15 @@ export interface CompactSessionResult {
   tokensAfter?: number;
 }
 
-export interface RespondToInteractionInput {
+export type RespondToInteractionInput = AgentSessionAuth & {
   sessionId: SessionId;
   runId?: RunId;
   operationRef?: InteractionOperationRef;
   approved?: boolean;
   selectedOptionId?: string;
   text?: string;
-  delegation: DelegationProof;
   metadata?: Record<string, unknown>;
-}
+};
 
 export interface RespondToInteractionResult {
   accepted: boolean;
@@ -569,7 +582,7 @@ export interface AgentScope {
 
   createSession(input: CreateSessionInput): Promise<Session>;
   listSessions(filter: ListSessionsFilter): Promise<ListSessionsResult>;
-  getSession(sessionId: SessionId, opts: AgentAuthOptions): Promise<Session | null>;
+  getSession(sessionId: SessionId, opts: AgentSessionAuth): Promise<Session | null>;
   getSessionOwner(sessionId: SessionId): Promise<SessionOwnerInfo>;
   updateSession(
     sessionId: SessionId,
@@ -591,9 +604,9 @@ export interface AgentScope {
     sessionId: SessionId,
     messageId: MessageId,
     blobId: string,
-    opts: AgentAuthOptions,
+    opts: AgentSessionAuth,
   ): Promise<{ data: string; mimeType: string; name?: string } | null>;
-  getSessionState(sessionId: SessionId, opts: AgentAuthOptions): Promise<SessionState>;
+  getSessionState(sessionId: SessionId, opts: AgentSessionAuth): Promise<SessionState>;
 
   sendMessage(input: SendMessageInput, opts?: SendMessageOptions): Promise<SendMessageResult>;
   /** Start an untrusted internal turn, interrupting any active turn. The transcript retains the title and content. */

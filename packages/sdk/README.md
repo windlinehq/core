@@ -16,6 +16,29 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Channel senders in 0.5.0
+
+Use a nested scope handle for a verified sender attached to a non-root Windline
+user. Pin the expected account on each call. Agent checks the exact caller
+stamped by Core, the sender binding and the service account's permissions.
+
+```ts
+const principalUserId = ctx.permissions.resolvePrincipal(`plugin:${ctx.name}:${sender}`);
+if (!principalUserId || principalUserId === "root") return;
+const agent = ctx.scope("agent@1").as(sender);
+await agent.call("sendMessage", {
+  principalUserId, sessionId, untrusted: true, parts: [{ type: "text", text }],
+});
+```
+
+This works for createSession, getSession, getSessionMessages, getMessageFile,
+getSessionState, sendMessage, getRun and respondToInteraction. Only set
+`untrusted: false` for a verified, explicitly trusted owner conversation.
+No login token is issued. Upgrade the Agent provider before using this path.
+Providers that previously assumed `delegation` was always present on session
+reads or interaction responses must now handle or reject principal authentication.
+Existing callers can continue supplying a delegation.
+
 ## Retrying messages in 0.4.1
 
 Pass a nonblank `idempotencyKey` to `agent@1.sendMessage` when retrying the same
