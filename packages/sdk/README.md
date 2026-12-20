@@ -176,6 +176,22 @@ Projects use the same image format through `agent@1`. Pass `icon` to
 and `{ icon: null }` clears it. Both `getProject` and `listProjects` include
 the stored image.
 
+### Project config layers in 0.3.3
+
+The optional `agent@1` methods `getProjectConfig` and `patchProjectConfig`
+read and update one plugin's saved overrides for a project. The result includes
+the project-wide layer revision, that plugin's overrides, and whether the
+delegated caller can edit them. A `null` revision means no project config layer
+has been saved yet. Pass that revision back to `patchProjectConfig`; stale
+revisions fail instead of overwriting edits, including competing first edits.
+Set a field to `null` to remove its project override and restore inheritance.
+
+Reads require `agent.projects.read` and
+`configPermissions.read(plugin)`. Editing also requires `agent.projects.write`
+and `configPermissions.override(plugin)` for the delegated caller. The Agent
+service must have the target plugin's override permission to write a
+cross-plugin layer.
+
 ## Usage
 
 ### Implementing a scope provider

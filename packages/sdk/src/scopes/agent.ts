@@ -1,4 +1,5 @@
-import type { IconData, JsonSchema } from "../core.js";
+import type { ConfigRecord, IconData, JsonSchema } from "../core.js";
+import type { ConfigPatch } from "../config.js";
 import type {
   DelegationProof,
   DeliveryMode,
@@ -284,6 +285,15 @@ export interface AgentAuthOptions {
   delegation: DelegationProof;
 }
 
+/** Saved project layer revision and this project's overrides for one plugin. */
+export interface ProjectConfigResult {
+  /** Null until the project has a saved config layer. The revision covers every plugin override in that layer. */
+  revision: number | null;
+  overrides: ConfigRecord;
+  /** Whether the delegated caller can edit this plugin's project overrides. */
+  writable: boolean;
+}
+
 export interface CreateProjectInput {
   name: string;
   icon?: IconData;
@@ -534,6 +544,18 @@ export interface AgentScope {
   createProject(input: CreateProjectInput): Promise<Project>;
   listProjects(opts: AgentAuthOptions): Promise<Project[]>;
   getProject(projectId: ProjectId, opts: AgentAuthOptions): Promise<Project | null>;
+  getProjectConfig?(
+    projectId: ProjectId,
+    plugin: string,
+    opts: AgentAuthOptions,
+  ): Promise<ProjectConfigResult>;
+  patchProjectConfig?(
+    projectId: ProjectId,
+    plugin: string,
+    revision: number | null,
+    patch: ConfigPatch,
+    opts: AgentAuthOptions,
+  ): Promise<ProjectConfigResult>;
   updateProject(
     projectId: ProjectId,
     patch: UpdateProjectPatch,

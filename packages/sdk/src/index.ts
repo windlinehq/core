@@ -373,6 +373,7 @@ export type {
   MessagePart,
   MessageRole,
   Project,
+  ProjectConfigResult,
   ProjectId,
   QueuedSessionInput,
   RespondToInteractionInput,

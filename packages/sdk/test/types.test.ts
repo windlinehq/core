@@ -7,6 +7,7 @@ import type {
   SendInterruptionInput,
   AuthScopeProvider,
   CallInfo,
+  ConfigPatch,
   ConfigField,
   ContextHandoff,
   ContextScopeProvider,
@@ -18,6 +19,7 @@ import type {
   ModelRef,
   PluginDefinition,
   PluginMetadata,
+  ProjectConfigResult,
   ReasoningEffort,
   ScopeContractMap,
   ScopeImplementation,
@@ -46,6 +48,8 @@ const _interruptionInput: Parameters<NonNullable<AgentScope["sendInterruption"]>
 } satisfies SendInterruptionInput;
 const _interruptionOutput: AssertAssignable<Message["interruption"], AgentInterruption | undefined> = true;
 const _optionalMessageFile: AssertAssignable<undefined, AgentScope["getMessageFile"]> = true;
+const _optionalGetProjectConfig: AssertAssignable<undefined, AgentScope["getProjectConfig"]> = true;
+const _optionalPatchProjectConfig: AssertAssignable<undefined, AgentScope["patchProjectConfig"]> = true;
 const _checkContextProvider: AssertAssignable<ContextScopeProvider, ScopeImplementation> = true;
 const _checkTriggersProvider: AssertAssignable<TriggersScopeProvider, ScopeImplementation> = true;
 
@@ -73,6 +77,8 @@ const _validEffort: ReasoningEffort = "max";
 const _invalidEffort: ReasoningEffort = "med";
 
 const _projectMove: UpdateSessionPatch = { projectId: "project_2" };
+const _projectConfigPatch: ConfigPatch = { defaultModel: null };
+const _projectConfigResult: ProjectConfigResult = { revision: null, overrides: {}, writable: false };
 
 const _toolInput: ToolSpecInput = {
   name: "export", description: "Export a calendar", inputSchema: { type: "object" },
