@@ -16,6 +16,15 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Retrying messages in 0.4.1
+
+Pass a nonblank `idempotencyKey` to `agent@1.sendMessage` when retrying the same
+external message. Use the same key from the first attempt onward. Windline Agent
+scopes keys to the caller and session. A retry returns the original receipt with
+`deduplicated: true`. Only the first submission receives `onDelta` callbacks.
+Use `getRun` to check the returned run ID. Upgrade Agent before relying on
+deduplication because older providers can ignore the key.
+
 ## Migrating to 0.4.0
 
 Scheduling is plugin-owned. The triggers scope, its events and its permission helpers
