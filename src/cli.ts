@@ -295,11 +295,11 @@ export async function runCli(
       });
       const core = await startCore({ home, log: (line) => io.err(terminalLine(line)) });
       try {
-        const overview = await core.describePluginOverview(pluginName);
         const wantsHelp =
           (pluginArgs.length === 1 && (pluginArgs[0] === "--help" || pluginArgs[0] === "-h" || pluginArgs[0] === "help")) ||
           (pluginArgs.length === 0 && Boolean(options?.interactive));
-        if (overview && !overview.hasRun && wantsHelp) {
+        const overview = wantsHelp ? await core.describePluginOverview(pluginName) : undefined;
+        if (overview) {
           io.out(renderPluginOverview(ui, overview));
           return 0;
         }

@@ -169,10 +169,13 @@ test("formatting and error helpers escape terminal control characters and respec
 test("Core passes a frozen PluginCliHost to plugin run and handles prompt cancellation with exit 130", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    await writePlugin(home, "demo", { shortname: "d" }, `
+    await writePlugin(home, "demo", { shortname: "d", config: { type: "object" } }, `
+      let described = false;
       export default {
         init() {},
+        config: { describe() { described = true; return {}; } },
         async run({ args, cli }) {
+          if (described) throw new Error("Plugin commands must not load settings previews.");
           if (!cli || !Object.isFrozen(cli)) return 99;
           if (args[0] === "cancel") {
             await cli.prompts.select("Pick one", [{ value: "a" }]);

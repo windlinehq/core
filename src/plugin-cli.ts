@@ -374,7 +374,6 @@ export interface PluginOverview {
   readonly shortname?: string;
   readonly displayName?: string;
   readonly provides: readonly string[];
-  readonly hasRun: boolean;
   readonly configSchema?: Record<string, unknown>;
   readonly displays?: readonly {
     readonly title: string;

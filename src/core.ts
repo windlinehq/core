@@ -523,7 +523,7 @@ export async function startCore(options: StartCoreOptions = {}) {
     async describePluginOverview(name: string) {
       checkRunning();
       const plugin = started.get(name);
-      if (!plugin) return undefined;
+      if (!plugin || plugin.run) return undefined;
       let displays: readonly { title: string; text: string; tone?: string; group?: string }[] | undefined;
       let actions: readonly { id: string; title: string; description?: string; group?: string }[] | undefined;
       if (plugin.configDescribe) {
@@ -558,7 +558,6 @@ export async function startCore(options: StartCoreOptions = {}) {
         ...(plugin.manifest.shortname ? { shortname: plugin.manifest.shortname } : {}),
         ...(plugin.manifest.displayName ? { displayName: plugin.manifest.displayName } : {}),
         provides: [...plugin.manifest.provides],
-        hasRun: typeof plugin.run === "function",
         ...(schema !== undefined ? { configSchema: copyConfigRecord(schema) } : {}),
         ...(displays?.length ? { displays } : {}),
         ...(actions?.length ? { actions } : {}),
