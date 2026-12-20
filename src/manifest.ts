@@ -30,6 +30,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function freezeSchema(value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  for (const child of Object.values(value)) freezeSchema(child);
+  Object.freeze(value);
+}
+
 export async function isPluginTarget(home: string, directory: string): Promise<boolean> {
   const data = join(await realpath(home), "data");
   return directory !== data && !isInside(data, directory) && (await stat(directory)).isDirectory();
@@ -123,6 +129,7 @@ async function readManifest(home: string, directory: string, installedName?: str
     invalid("entry", "Expected a relative path to a .ts or .js file.");
   }
   if (config !== undefined && !isObject(config)) invalid("config", "Expected a JSON object.");
+  if (config !== undefined) freezeSchema(config);
 
   function list(field: string, value: unknown): string[] {
     if (value === undefined) return [];

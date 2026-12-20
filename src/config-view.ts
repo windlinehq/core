@@ -5,10 +5,14 @@ type SchemaObject = Record<string, unknown>;
 
 const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const objectGetPrototypeOf = Object.getPrototypeOf;
+const objectIsFrozen = Object.isFrozen;
 const objectKeys = Object.keys;
+const reflectOwnKeys = Reflect.ownKeys;
 const arrayIsArray = Array.isArray;
 const objectCreate = Object.create;
 const objectPrototype = Object.prototype;
+const editableKeysCache = new WeakMap<object, { editable?: readonly string[]; contextual?: readonly string[] }>();
+const deeplyFrozenSchemas = new WeakSet<object>();
 
 function object(value: unknown): SchemaObject | undefined {
   if (value === null || typeof value !== "object" || arrayIsArray(value)) return;
@@ -27,6 +31,19 @@ function propertySchemas(schema: JsonSchema): SchemaObject | undefined {
 
 function windlineMetadata(schema: unknown): SchemaObject | undefined {
   return object(field(schema, "x-windline"));
+}
+
+function isDeeplyFrozen(value: unknown, seen: Set<object>): boolean {
+  if (value === null || typeof value !== "object") return true;
+  if (seen.has(value)) return true;
+  if (!objectIsFrozen(value)) return false;
+  seen.add(value);
+  const keys = reflectOwnKeys(value);
+  for (let i = 0; i < keys.length; i++) {
+    const descriptor = objectGetOwnPropertyDescriptor(value, keys[i]);
+    if (!descriptor || !Object.hasOwn(descriptor, "value") || !isDeeplyFrozen(descriptor.value, seen)) return false;
+  }
+  return true;
 }
 
 // Match credential fields, without hiding token budgets or secret reference pickers.
@@ -78,15 +95,31 @@ function isSensitiveSchema(root: JsonSchema, value: unknown, seen = new Set<obje
 
 export function editableConfigKeys(schema: JsonSchema | undefined, contextualOnly = false): string[] {
   if (schema === undefined) return [];
+  let cached: { editable?: readonly string[]; contextual?: readonly string[] } | undefined;
+  const cacheable = typeof schema === "object" && schema !== null &&
+    (deeplyFrozenSchemas.has(schema as object) || isDeeplyFrozen(schema, new Set()));
+  if (cacheable) {
+    deeplyFrozenSchemas.add(schema as object);
+    cached = editableKeysCache.get(schema as object);
+    const value = contextualOnly ? cached?.contextual : cached?.editable;
+    if (value) return [...value];
+  }
   const properties = propertySchemas(schema);
   if (!properties) return [];
-  return objectKeys(properties).filter((key) => {
+  const result = objectKeys(properties).filter((key) => {
     const property = field(properties, key);
     const metadata = windlineMetadata(property);
     return metadata?.editable === true && (!contextualOnly || (metadata.live === true && metadata.contextual === true)) &&
       !sensitiveNames.test(key) &&
       !isSensitiveSchema(schema, property);
   });
+  if (deeplyFrozenSchemas.has(schema as object)) {
+    const entry = cached ?? {};
+    if (contextualOnly) entry.contextual = Object.freeze([...result]);
+    else entry.editable = Object.freeze([...result]);
+    editableKeysCache.set(schema as object, entry);
+  }
+  return result;
 }
 
 export function configKeyIsLive(schema: JsonSchema | undefined, key: string): boolean {
