@@ -398,6 +398,8 @@ export type SendMessagePart =
 export interface SendMessageInput {
   sessionId: SessionId;
   parts: SendMessagePart[];
+  /** A nonblank key identifies one submission per caller and session, including after a restart. */
+  idempotencyKey?: string;
   kind?: "user" | "internal";
   untrusted?: boolean;
   delivery?: DeliveryMode;
@@ -425,6 +427,8 @@ export interface SendMessageResult {
   inputId: string;
   runId: RunId;
   queued: boolean;
+  /** A retry returned the original receipt. Only the first submission receives onDelta callbacks. */
+  deduplicated?: true;
 }
 
 export interface RunToolInSessionInput {
