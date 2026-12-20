@@ -178,12 +178,16 @@ the stored image.
 
 ### Project config layers in 0.3.3
 
+Use `context.config.list(token, { includeTitles: true, contextualOnly: true })`
+to find readable plugins with live, editable contextual fields. This skips
+dynamic descriptions until the user opens a plugin.
+
 The optional `agent@1` methods `getProjectConfig` and `patchProjectConfig`
 read and update one plugin's saved overrides for a project. The result includes
 the project-wide layer revision, that plugin's overrides, and whether the
 delegated caller can edit them. A `null` revision means no project config layer
-has been saved yet. Pass that revision back to `patchProjectConfig`; stale
-revisions fail instead of overwriting edits, including competing first edits.
+has been saved yet. Pass that revision back to `patchProjectConfig`. Stale
+revisions fail, including competing first edits.
 Set a field to `null` to remove its project override and restore inheritance.
 
 Reads require `agent.projects.read` and

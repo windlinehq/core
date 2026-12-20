@@ -108,6 +108,8 @@ test("Core exposes only editable schema values and separates live from restart c
       expect(listed).toEqual(["demo"]);
       expect(await api.list(token, { includeTitles: true })).toEqual([{ plugin: "demo", title: "Demo settings" }]);
 
+      expect(await api.list(token, { includeTitles: true, contextualOnly: true })).toEqual([]);
+
       const description = await api.describe(token, "demo");
       expect(description.schema.properties).toEqual({
         model: { $ref: "#/$defs/Model", "x-windline": { editable: true, live: true, options: "models" } },

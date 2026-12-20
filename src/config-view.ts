@@ -76,13 +76,15 @@ function isSensitiveSchema(root: JsonSchema, value: unknown, seen = new Set<obje
   return false;
 }
 
-export function editableConfigKeys(schema: JsonSchema | undefined): string[] {
+export function editableConfigKeys(schema: JsonSchema | undefined, contextualOnly = false): string[] {
   if (schema === undefined) return [];
   const properties = propertySchemas(schema);
   if (!properties) return [];
   return objectKeys(properties).filter((key) => {
     const property = field(properties, key);
-    return windlineMetadata(property)?.editable === true && !sensitiveNames.test(key) &&
+    const metadata = windlineMetadata(property);
+    return metadata?.editable === true && (!contextualOnly || (metadata.live === true && metadata.contextual === true)) &&
+      !sensitiveNames.test(key) &&
       !isSensitiveSchema(schema, property);
   });
 }
@@ -224,11 +226,9 @@ export function editableConfigPatch(schema: JsonSchema | undefined, patch: Confi
 
 /** Contextual fields must also pass the normal public schema and live checks. */
 export function checkContextFields(schema: JsonSchema | undefined, patch: ConfigRecord): void {
-  const properties = schema && propertySchemas(schema);
-  const editable = new Set(editableConfigKeys(schema));
+  const editable = new Set(editableConfigKeys(schema, true));
   for (const key of objectKeys(patch)) {
-    const metadata = windlineMetadata(properties && field(properties, key));
-    if (!editable.has(key) || metadata?.live !== true || metadata.contextual !== true) {
+    if (!editable.has(key)) {
       throw new Error(`Config field ${JSON.stringify(key)} does not allow contextual overrides.`);
     }
   }

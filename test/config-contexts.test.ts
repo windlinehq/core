@@ -131,6 +131,8 @@ test("effective config snapshots are frozen and explain contextual and global va
       expect(core.rejected).toEqual([]);
       const demo = await loadPlugin(demoPath);
       const config = demo.config as ConfigHandle;
+      const headings = await config.list(core.getRootCliToken(), { includeTitles: true, contextualOnly: true });
+      expect(headings.map(item => item.plugin)).toEqual(["aux", "demo"]);
       const global = config.get();
       expect(global).toEqual({
         model: "small",

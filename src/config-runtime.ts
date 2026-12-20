@@ -687,14 +687,16 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
           await notifyInvalidations(plugin.name);
         }).catch(() => {});
       },
-      list: async (token: string, query?: { includeTitles: true }) => {
+      list: async (token: string, query?: { includeTitles: true; contextualOnly?: boolean }) => {
         const includeTitles = query?.includeTitles === true;
+        const contextualOnly = query?.contextualOnly === true;
         ensureRunning(plugin);
         if (typeof token !== "string" || !token) throw new NativeError("Permission denied.");
         try { options.tokens.verify(token); } catch { throw new NativeError("Permission denied."); }
         const names: string[] = [];
         for (const target of plugins.values()) {
-          if (!target.started || (!target.extension?.describe && editableConfigKeys(target.schema).length === 0)) continue;
+          if (!target.started) continue;
+          if ((contextualOnly || !target.extension?.describe) && !editableConfigKeys(target.schema, contextualOnly).length) continue;
           try {
             verifyPermission(plugin, token, target.name, "read");
             names.push(target.name);
