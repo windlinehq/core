@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual as isEqual } from "node:util";
@@ -9,12 +10,14 @@ import type {
   ConfigExtension,
   ConfigHandle,
   ConfigPatch,
+  ConfigPath,
   ConfigRecord,
   ConfigValue,
   JsonSchema,
 } from "@windline/sdk";
 import { configSlice, copyConfigRecord, readConfig } from "./config";
 import { createConfigContexts } from "./config-contexts";
+import { editConfigPath, readConfigPath, snapshotPath } from "./config-path";
 import { patchConfig } from "./config-edit";
 import { errorMessage } from "./errors";
 import { editableConfigKeys, editableConfigPatch, editableConfigValues, configKeyIsLive, publicEditableConfigSchema } from "./config-view";
@@ -317,10 +320,15 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
   const pendingHints = new Set<string>();
   let invalidationDepth = 0;
   let queue = Promise.resolve();
+  const transaction = new AsyncLocalStorage<{ active: boolean }>();
 
   function enqueue<T>(operation: () => Promise<T> | T): Promise<T> {
     // Installation edits and their listeners must never inherit a caller's overrides.
-    const isolated = () => contexts.global(operation);
+    const current = { active: true };
+    const isolated = () => transaction.run(current, async () => {
+      try { return await contexts.global(operation); }
+      finally { current.active = false; }
+    });
     const result = queue.then(isolated, isolated);
     queue = result.then(() => undefined, () => undefined);
     return result;
@@ -571,28 +579,65 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
       ensureRunning(plugin);
       if (!reflectApply(numberIsSafeInteger, NativeNumber, [revision]) || revision !== plugin.revision) throw new NativeError("Config revision is stale. Reload and retry.");
       const clean = editableConfigPatch(plugin.schema, copyJsonRecord(input, "Config patch"));
-      const next = applyPatch(plugin.stored, clean);
-      await validateCandidate(plugin, next);
-      // Plugin callbacks can yield to revocation, shutdown, or plugin unload.
-      ensureRunning(plugin);
-      verifyPermission(caller, token, name, "read");
-      verifyPermission(caller, token, name, "write");
-      if (isEqual(next, plugin.stored)) return makeDescription(caller, token, name);
-      try {
-        patchConfig(path, plugin.name, plugin.stored, clean as ConfigPatch);
-      } catch (error) {
-        try { await reconcileDisk(); } catch {}
-        throw new NativeError(safeFailure(error, "Cannot save config.toml."));
-      }
-      let candidate: object;
-      try {
-        candidate = await readConfig(options.home);
-        await validateAll(candidate);
-      } catch {
-        throw new NativeError("Config was written but the resulting file could not be accepted. Reload Core after fixing config.toml.");
-      }
-      await acceptConfig(candidate);
+      await savePatch(plugin, clean, () => {
+        verifyPermission(caller, token, name, "read");
+        verifyPermission(caller, token, name, "write");
+      });
       return makeDescription(caller, token, name);
+    });
+  }
+
+  // Both writers run in the same queue. Recheck authority after async plugin
+  // validation, immediately before the synchronous compare-and-replace.
+  async function savePatch(
+    plugin: ConfigPlugin, clean: ConfigRecord, authorize: () => void, parts?: ConfigPath,
+  ): Promise<boolean> {
+    const next = applyPatch(plugin.stored, clean);
+    await validateCandidate(plugin, next);
+    ensureRunning(plugin);
+    authorize();
+    if (isEqual(next, plugin.stored)) return false;
+    try {
+      patchConfig(path, plugin.name, plugin.stored, clean as ConfigPatch, parts);
+    } catch (error) {
+      try { await reconcileDisk(); } catch {}
+      throw new NativeError(safeFailure(error, "Cannot save config.toml."));
+    }
+    let candidate: object;
+    try {
+      candidate = await readConfig(options.home);
+      await validateAll(candidate);
+    } catch {
+      throw new NativeError("Config was written but the resulting file could not be accepted. Reload Core after fixing config.toml.");
+    }
+    await acceptConfig(candidate);
+    return true;
+  }
+
+  async function editOwn(
+    plugin: ConfigPlugin, input: ConfigPath, change: { value: ConfigValue; ifAbsent?: boolean } | undefined,
+  ): Promise<boolean> {
+    // A validator or change listener is awaited by the current transaction.
+    if (transaction.getStore()?.active) throw new NativeError("Cannot edit config from a config transaction.");
+    ensureRunning(plugin);
+    const user = options.store.resolvePrincipal(plugin.principal);
+    const permission = configPermissions.write(plugin.name);
+    function authorize() {
+      ensureRunning(plugin);
+      if (user === null || options.store.resolvePrincipal(plugin.principal) !== user ||
+          !options.store.hasPermission(user, permission)) throw new NativeError("Permission denied.");
+    }
+    authorize();
+    const parts = snapshotPath(input);
+    const root = parts[0];
+    if (typeof root !== "string" || !editableConfigKeys(plugin.schema).includes(root)) throw new NativeError("Config field is not editable.");
+    const value = change && copyJsonValue(change.value, new Set(), parts.length, { value: 0 });
+    return enqueue(async () => {
+      await reconcileDisk();
+      authorize();
+      const patch = editConfigPath(plugin.stored, parts, value, change?.ifAbsent);
+      if (!objectKeys(patch).length) return false;
+      return savePatch(plugin, patch, authorize, parts.length > 1 ? parts : undefined);
     });
   }
 
@@ -667,8 +712,13 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     };
     plugins.set(plugin.name, plugin);
 
+    const local = contexts.forPlugin(plugin);
     const handle: ConfigHandle = objectFreeze({
-      ...contexts.forPlugin(plugin),
+      ...local,
+      getPath: (parts: ConfigPath) => readConfigPath(local.get(), snapshotPath(parts)),
+      set: (parts: ConfigPath, value: ConfigValue, options?: { ifAbsent?: boolean }) =>
+        editOwn(plugin, parts, { value, ifAbsent: options?.ifAbsent }),
+      unset: (parts: ConfigPath) => editOwn(plugin, parts, undefined),
       onChange(listener: (values: ConfigRecord, previous: ConfigRecord) => void | Promise<void>) {
         ensureRunning(plugin, false);
         if (typeof listener !== "function") throw new NativeError("Config change listener must be a function.");

@@ -119,6 +119,81 @@ Core removes subscriptions when a plugin unloads or Core stops. Config commits
 automatically invalidate that plugin's description. `invalidate()` sends no
 config values and does not cause recursive invalidation notifications.
 
+### Nested settings and plugin-owned edits
+
+For a channel plugin, use maps for guilds and channels and an array for a
+list of senders. This example illustrates the data model for a hypothetical
+plugin named `example`.
+
+```toml
+[example]
+allowFrom = ["123"]
+
+[example.guilds.123.channels."*"]
+requireMention = true
+
+[example.guilds.123.channels.456]
+requireMention = false
+systemPrompt = "Reply when someone asks about this project."
+```
+
+String path segments preserve IDs exactly. A plugin chooses how to combine
+defaults with channel-specific values. Core treats `*` literally. Use
+`??` for fallback so that an explicit `false` wins.
+
+```ts
+const guild = ["guilds", guildId, "channels"] as const;
+const channel = [...guild, channelId];
+const config = context.config;
+const requireMention = config.getPath([...channel, "requireMention"])
+  ?? config.getPath([...guild, "*", "requireMention"])
+  ?? true;
+```
+
+After startup, a plugin can edit its own installation settings using the
+service account attached to its plugin principal. Grant that account
+`config.plugins.example.write`. The top-level field (here `guilds`) must
+be editable and pass the same sensitive-field filters as the client API.
+Use `"x-windline": { "editable": true, "live": true }` on it if new
+bindings should be visible immediately. Client edits on behalf of a user
+still require that user's token. Never let a message supply an arbitrary
+config path or use a wildcard as proof of a sender's identity.
+
+For a first message, check the sender and channel policy first. Serialize
+session creation per conversation and recheck the binding inside that
+operation. Save only the `sessionId` leaf, keeping any channel settings:
+
+```ts
+const path = [...channel, "sessionId"];
+const created = await config.set(path, sessionId, { ifAbsent: true });
+const boundSession = config.getPath(path);
+```
+
+`ifAbsent` protects the stored binding. It cannot undo a duplicate session
+created before the write. If `created` is false, use the existing binding.
+A DM can use the same pattern under `["dms", dmChannelId, "sessionId"]`.
+For a high volume of automatic bindings, consider a plugin database. The
+installation file has a 1 MiB limit.
+
+`getPath` reads the same frozen, context-aware snapshot as `get()` and
+returns `undefined` for a missing key. `set` and `unset` act on the
+latest stored installation values, independent of context overrides.
+Each edit runs through Core's config queue, validation and atomic file
+replacement. A no-op returns false. Removing a missing path throws.
+Restart-only values stay pending until reload. Do not start another write
+from a validator or change listener inside a config transaction.
+
+```ts
+await config.set(["allowFrom", 0], senderId);
+await config.unset(["allowFrom", 0]);
+```
+
+An index at the end appends. Removing an item shifts later items down.
+Missing parents are created as maps for string keys or arrays for numeric
+indices. Sparse writes and descent through a scalar fail.
+
+### Settings clients
+
 The same handle provides a token-checked client API:
 
 ```ts

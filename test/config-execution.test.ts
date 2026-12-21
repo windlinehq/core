@@ -121,3 +121,37 @@ test("owners can discard orphaned settings after the target plugin is unloaded",
     }
   });
 });
+
+test("plugin writes snapshot inputs, ignore context overlays and reject recursive edits", async () => {
+  await withTempHome(async (home, start) => {
+    const directory = await writePlugin(home, "worker", { config: {
+      type: "object", properties: {
+        routes: { type: "object", "x-windline": { editable: true, live: true, contextual: true } },
+      },
+    } }, "export let api; export default { init(c) { api = c.config; } };");
+    const core = await start({ log() {} });
+    const service = core.permissions.createUser("service");
+    core.permissions.attachPrincipal("plugin:worker", service.id);
+    core.permissions.grantUserPermission(service.id, "config.plugins.worker.write");
+    core.permissions.grantUserPermission(service.id, "config.plugins.worker.override");
+    const api: ConfigHandle = (await loadPlugin(directory)).api;
+    let recursiveError = "";
+    api.onChange(async () => {
+      try { await api.set(["routes", "recursive"], true); }
+      catch (error) { recursiveError = String(error); }
+    });
+    const layer = await api.createContext({ id: "project" });
+    await layer.patch("worker", { routes: { local: true } });
+    await api.run([layer], async () => {
+      const path = ["routes", "dm"];
+      const value = { session: "first" };
+      const pending = api.set(path, value);
+      path[1] = "changed";
+      value.session = "second";
+      expect(await pending).toBe(true);
+      expect(api.getPath(["routes"])).toEqual({ local: true });
+    });
+    expect(recursiveError).toContain("config transaction");
+    expect(api.getPath(["routes"])).toEqual({ dm: { session: "first" } });
+  });
+});

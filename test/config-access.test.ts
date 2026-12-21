@@ -315,3 +315,22 @@ test("file-only extra properties survive a live edit without appearing in the cl
     }
   });
 });
+
+test("a plugin cannot finish a write after its service grant is revoked during validation", async () => {
+  await withTempHome(async (home, start) => {
+    const directory = await writePlugin(home, "demo", { config: schema }, source);
+    const { permissions } = await start();
+    const user = permissions.createUser("service");
+    permissions.attachPrincipal("plugin:demo", user.id);
+    const grant = configPermissions.write("demo");
+    permissions.grantUserPermission(user.id, grant);
+    const plugin = await loadPlugin(directory);
+    const gate = plugin.pause("validate");
+    const attempt = plugin.config.set(["limit"], 2);
+    await gate.entered;
+    permissions.revokeUserPermission(user.id, grant);
+    gate.resume();
+    await expect(attempt).rejects.toThrow(/denied/i);
+    expect(await readFile(join(home, "config.toml"), "utf8")).toBe("");
+  });
+});
