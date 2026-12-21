@@ -387,14 +387,19 @@ test("explicit Git sources accept other hosts and reject helpers, credentials an
   }
 });
 
-test("copy includes local changes, excludes metadata and dependencies and skips lifecycle scripts", async () => {
+test("copy installs a working SDK link, excludes local dependencies and skips lifecycle scripts", async () => {
   await withInstallHome(async (home, repo) => {
+    await fs.appendFile(join(repo, "main.ts"), `
+      import { scopes } from "@windline/sdk";
+      if (!scopes.length) throw new Error("Missing SDK scopes");
+    `);
     await mkdir(join(repo, "nested", "node_modules"), { recursive: true });
     await writeFile(join(repo, "nested", "node_modules", "stale"), "");
     await writeFile(join(repo, "nested", ".git"), "gitdir: /elsewhere");
     await writeFile(join(repo, "package.json"), JSON.stringify({
       name: "fixture",
       dependencies: { "@windline/sdk": "link:../core/packages/sdk" },
+      devDependencies: { "@windline/core": "link:../core" },
       scripts: { postinstall: "touch script-ran" },
     }));
     const result = await cli("unused", "plugin", "install", "--home", home, "--local", repo, "--copy");
@@ -405,6 +410,14 @@ test("copy includes local changes, excludes metadata and dependencies and skips 
     for (const name of [".git", "script-ran", "imported"]) expect(await readdir(dest)).not.toContain(name);
     expect(await fs.realpath(join(dest, "node_modules", "@windline", "sdk")))
       .toBe(await fs.realpath(join(import.meta.dir, "..", "packages", "sdk")));
+    // Import the SDK from the final plugin path after staging has been removed.
+    const core = await startCore({ home });
+    try {
+      expect(core.rejected).toEqual([]);
+      expect(core.plugins.map(plugin => plugin.manifest.name)).toEqual(["installed"]);
+    } finally {
+      await core.stop();
+    }
     await writeFile(join(repo, "main.ts"), "// changed after install");
     expect(await readFile(join(dest, "main.ts"), "utf8")).toContain("export default");
     expect(await readdir(repo)).not.toContain("node_modules");
