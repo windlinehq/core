@@ -319,8 +319,12 @@ prompt exits with status 130. Use `windline plugin install --help` for usage.
 
 Install only trusted code. For copies and Git clones with a `package.json`,
 Windline runs `bun install --production --ignore-scripts --no-save` in staging.
-Development plugins using `link:../core/packages/sdk` link to the SDK in the
-Core checkout running the command. Keep that checkout available.
+Windline plugins that use the SDK at runtime pin a release of `@windline/sdk`
+from npm. A production install skips the local `@windline/core` dependency
+used for development and integration tests. For a manual install of a trusted
+checkout, run `bun install --production --ignore-scripts` in the plugin folder.
+Older plugins that explicitly depend on `link:../core/packages/sdk` still need
+the Core checkout that installed them.
 
 The selected home must already contain a real `plugins/` directory.
 Windline verifies the manifest and entry path without importing the plugin.

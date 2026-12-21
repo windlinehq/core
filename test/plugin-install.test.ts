@@ -387,7 +387,25 @@ test("explicit Git sources accept other hosts and reject helpers, credentials an
   }
 });
 
-test("copy installs a working SDK link, excludes local dependencies and skips lifecycle scripts", async () => {
+test("a development dependency on Core does not require a link during production install", async () => {
+  await withInstallHome(async (home, repo) => {
+    await writeFile(join(repo, "package.json"), JSON.stringify({
+      name: "fixture",
+      devDependencies: { "@windline/core": "link:../core" },
+    }));
+    const links = spyOn(fs, "symlink").mockRejectedValue(new Error("Cannot create links"));
+    try {
+      const result = await cli(home, "plugin", "install", "--local", repo, "--copy");
+      expect(result).toEqual({ code: 0, out: ['Installed plugin "installed".'], err: [] });
+      expect(links).not.toHaveBeenCalled();
+    } finally {
+      links.mockRestore();
+    }
+    expect(await readdir(join(home, "plugins"))).toEqual(["installed"]);
+  });
+});
+
+test("copy preserves legacy SDK links, excludes local dependencies and skips lifecycle scripts", async () => {
   await withInstallHome(async (home, repo) => {
     await fs.appendFile(join(repo, "main.ts"), `
       import { scopes } from "@windline/sdk";

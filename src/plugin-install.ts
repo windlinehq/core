@@ -57,15 +57,18 @@ function entryAt(path: string) {
 }
 
 async function installDependencies(staging: string, candidate: string, options: InstallOptions) {
-  const pkg = await entryAt(join(candidate, "package.json"));
+  const packagePath = join(candidate, "package.json");
+  const pkg = await entryAt(packagePath);
   if (!pkg) return;
   if (!pkg.isFile()) throw new Error("Expected package.json to be a regular file.");
   if (await entryAt(join(candidate, "node_modules"))) throw new Error("Expected a clean plugin without node_modules.");
 
   options.onStatus?.("Installing dependencies");
-  // First-party development checkouts reference ../core/packages/sdk. Provide
-  // that layout privately during installation without editing the lockfile.
-  await symlink(resolve(import.meta.dir, ".."), join(staging, "core"), linkType);
+  // Only older checkouts that explicitly link the SDK need a sibling Core.
+  // Production installs skip the local @windline/core dev dependency.
+  const manifest = await Bun.file(packagePath).json();
+  const linkedSdk = manifest?.dependencies?.["@windline/sdk"] === "link:../core/packages/sdk";
+  if (linkedSdk) await symlink(resolve(import.meta.dir, ".."), join(staging, "core"), linkType);
   const child = Bun.spawn([process.execPath, "install", "--production", "--ignore-scripts", "--no-save"], {
     cwd: candidate, stdin: "ignore", stdout: "ignore", stderr: "pipe", signal: options.signal,
   });
@@ -74,6 +77,7 @@ async function installDependencies(staging: string, candidate: string, options: 
     throw new Error(`Cannot install plugin dependencies. ${detail.trim() || `Bun exited with code ${code}.`}`);
   }
 
+  if (!linkedSdk) return;
   // Bun writes relative links. A link outside the candidate would break
   // when publication moves the plugin up one level.
   const sdk = join(candidate, "node_modules", "@windline", "sdk");
