@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, 
 import { join } from "node:path";
 import { ensureHome, startCore } from "@windline/core";
 import { runCli } from "../src/cli";
+import { parseConfig } from "../src/config";
 import { editConfig } from "../src/config-edit";
 import * as runtime from "../src/runtime";
 import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
@@ -91,6 +92,107 @@ test("sets a key before the next table header", async () => {
       code: 0, out: [], err: [],
     });
     expect(await readFile(path, "utf8")).toBe(first + "added = [1, 2]\n" + next);
+  });
+});
+
+test("edits a nested array table field and preserves later assignments and tables", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = [
+      "[ready]",
+      'label = "keep"',
+      "[[ready.routes]]",
+      'channel = "old" # channel note',
+      "enabled = true",
+      "[[ready.routes]]",
+      'channel = "second"',
+      "[other]",
+      "value = 3",
+      "",
+    ].join("\n");
+    await writeFile(path, original);
+    expect((await invokeCli(["config", "set", "ready", "routes.0.channel", '"new"'], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(original.replace('channel = "old"', 'channel = "new"'));
+  });
+});
+
+test("inserts a missing nested key inside an existing array table", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = "[ready]\nlabel = 'keep'\n[[ready.routes]]\nchannel = 'first'\n[[ready.routes]]\nchannel = 'second'\n[other]\nvalue = 3\n";
+    await writeFile(path, original);
+    expect((await invokeCli(["config", "set", "ready", "routes[0].sessionId", '"session"'], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(
+      "[ready]\nlabel = 'keep'\n[[ready.routes]]\nchannel = 'first'\nsessionId = \"session\"\n" +
+      "[[ready.routes]]\nchannel = 'second'\n[other]\nvalue = 3\n",
+    );
+  });
+});
+
+test("inserts a missing nested key inside an existing dotted table", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = "[ready.guilds.123.channels.456]\nrequireMention = false\n[other]\nvalue = 3\n";
+    await writeFile(path, original);
+    expect((await invokeCli(["config", "set", "ready", "guilds.123.channels.456.sessionId", '"session"'], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(
+      "[ready.guilds.123.channels.456]\nrequireMention = false\nsessionId = \"session\"\n[other]\nvalue = 3\n",
+    );
+  });
+});
+
+test("updates a channel key addressed through a literal wildcard table", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = '[ready.guilds."123".channels."*"]\nrequireMention = false\n[other]\nvalue = 3\n';
+    await writeFile(path, original);
+    expect((await invokeCli(["config", "set", "ready", "guilds.123.channels.*.requireMention", "true"], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(original.replace("requireMention = false", "requireMention = true"));
+  });
+});
+
+test("creates and extends arrays through explicit indices", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    await writeFile(path, '[ready]\nlabel = "keep"\n');
+    expect((await invokeCli(["config", "set", "ready", "routes[0]", '{ channel = "first" }'], { home })).code).toBe(0);
+    expect((await invokeCli(["config", "set", "ready", "routes[1]", '{ channel = "second" }'], { home })).code).toBe(0);
+    const parsed = parseConfig(await readFile(path)) as Record<string, Record<string, unknown>>;
+    expect(parsed.ready).toEqual({ label: "keep", routes: [{ channel: "first" }, { channel: "second" }] });
+  });
+});
+
+test("unsets one nested field in an array table", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    const original = "[[ready.routes]]\nchannel = 'first'\nsessionId = 'remove'\nenabled = true\n[[ready.routes]]\nchannel = 'second'\n";
+    await writeFile(path, original);
+    expect((await invokeCli(["config", "unset", "ready", "routes[0].sessionId"], { home })).code).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(
+      "[[ready.routes]]\nchannel = 'first'\nenabled = true\n[[ready.routes]]\nchannel = 'second'\n",
+    );
+  });
+});
+
+test("unsets one array table entry while retaining sibling routes", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    await writeFile(path, "[ready]\nlabel = 'keep'\n[[ready.routes]]\nchannel = 'first'\n[[ready.routes]]\nchannel = 'second'\n[other]\nvalue = 3\n");
+    expect((await invokeCli(["config", "unset", "ready", "routes[0]"], { home })).code).toBe(0);
+    const parsed = parseConfig(await readFile(path)) as Record<string, Record<string, unknown>>;
+    expect(parsed.ready).toEqual({ label: "keep", routes: [{ channel: "second" }] });
+    expect(parsed.other).toEqual({ value: 3 });
+  });
+});
+
+test("edits inline array entries through the nested path and preserves sibling settings", async () => {
+  await withTempHome(async (home) => {
+    const path = join(home, "config.toml");
+    await writeFile(path, '[ready]\nlabel = "keep"\nroutes = [{ channel = "old", enabled = true }, { channel = "second" }]\n[other]\nvalue = 3\n');
+    expect((await invokeCli(["config", "set", "ready", "routes[0].channel", '"new"'], { home })).code).toBe(0);
+    const parsed = parseConfig(await readFile(path)) as Record<string, Record<string, unknown>>;
+    expect(parsed.ready).toEqual({ label: "keep", routes: [{ channel: "new", enabled: true }, { channel: "second" }] });
+    expect(parsed.other).toEqual({ value: 3 });
   });
 });
 
@@ -242,7 +344,7 @@ test.each([
   ["multiline value", ["set", "ready", "value", "1\nextra = 2"], /one line/],
   ["value with a comment", ["set", "ready", "value", "1 # comment"], /trailing comment/],
   ["quoted plugin argument", ["set", '"ready"', "value", "2"], /bare TOML keys/],
-  ["dotted key argument", ["unset", "ready", "value.child"], /bare TOML keys/],
+  ["absent nested dotted key", ["unset", "ready", "value.child"], /absent/],
 ])("keeps the config file on %s error", async (_name, args, error) => {
   await withTempHome(async (home) => {
     await writeFile(join(home, "config.toml"), "[ready]\nvalue = 1\n");

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ConfigPatch, ConfigRecord, ConfigValue } from "@windline/sdk";
 import { configSlice, MAX_CONFIG_BYTES, parseConfig } from "./config";
+import { editConfigPath, parseConfigPath, readConfigPath } from "./config-path";
 import { errorMessage } from "./errors";
 
 type Table = Record<string, unknown>;
@@ -130,9 +131,10 @@ function editText(text: string, plugin: string, key: string, table: Table | unde
 }
 
 export function editConfig(path: string, plugin: string, key: string, value?: string): void {
-  if (!plugin || !key || /[^A-Za-z0-9_-]/.test(plugin + key)) {
+  if (!plugin || /[^A-Za-z0-9_-]/.test(plugin) || !key) {
     throw new Error("Plugin and key must be bare TOML keys.");
   }
+  const parts = parseConfigPath(key);
   let requested: unknown;
   if (value !== undefined) {
     if (/[\r\n]/.test(value)) throw new Error("Config values must fit on one line.");
@@ -157,6 +159,14 @@ export function editConfig(path: string, plugin: string, key: string, value?: st
   }
   const table = slice as Table | undefined;
   const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+
+  if (parts.length > 1) {
+    const current = (table ?? Object.create(null)) as ConfigRecord;
+    const patch = editConfigPath(current, parts, requested as ConfigValue | undefined);
+    patchConfig(path, plugin, current, patch, parts);
+    return;
+  }
+
   const edited = Buffer.from(editText(original, plugin, key, table, value));
   const after = parseConfig(edited) as Table;
   const result = Object.getOwnPropertyDescriptor(after, plugin)?.value as Table | undefined;
@@ -232,7 +242,116 @@ function patchInline(source: string, changes: Map<string, ConfigValue>): string 
   return "{ " + kept.join(", ") + " }";
 }
 
-function patchText(text: string, plugin: string, changes: Map<string, ConfigValue>): string {
+function canonicalPath(record: ConfigRecord, parts: readonly (string | number)[]): (string | number)[] {
+  let current: unknown = record;
+  return parts.map((part) => {
+    let key = part;
+    if (Array.isArray(current) && typeof key === "string" && /^(?:0|[1-9][0-9]*)$/.test(key)) {
+      const index = Number(key);
+      if (Number.isSafeInteger(index)) key = index;
+    }
+    if (Array.isArray(current) && typeof key === "number") current = current[key];
+    else if (current !== null && typeof current === "object" && typeof key === "string") {
+      current = Object.getOwnPropertyDescriptor(current, key)?.value;
+    } else current = undefined;
+    return key;
+  });
+}
+
+function patchNestedAssignment(
+  text: string,
+  plugin: string,
+  expected: ConfigRecord,
+  desired: ConfigRecord,
+  parts: readonly (string | number)[],
+): string | undefined {
+  const target = [plugin, ...canonicalPath(expected, parts)];
+  const parent = target.slice(0, -1);
+  const first = text.startsWith("\uFEFF") ? 1 : 0;
+  let table: (string | number)[] = [];
+  const arrayTables = new Map<string, number>();
+  const arrayCounts = new Map<string, number>();
+  let activeParent: (string | number)[] | undefined;
+  let insertAt: number | undefined;
+  let insertTable: (string | number)[] | undefined;
+  let inlineAncestor = false;
+
+  for (const { start, end, next, comment } of statements(text, first)) {
+    const code = text.slice(start, comment ?? end);
+    if (!code.trim()) {
+      if (activeParent) insertAt = next;
+      continue;
+    }
+    const { parts: names, header, valueStart } = keyPath(code);
+    if (header) {
+      if (activeParent) {
+        insertAt = start;
+        insertTable = activeParent;
+      }
+      const array = /^[ \t]*\[\[/.test(code);
+      let resolved = [...names];
+      if (!array) {
+        for (let length = names.length - 1; length > 0; length--) {
+          const prefix = names.slice(0, length);
+          const index = arrayTables.get(JSON.stringify(prefix));
+          if (index !== undefined) {
+            resolved = [...prefix, String(index), ...names.slice(length)];
+            break;
+          }
+        }
+      }
+      if (array) {
+        const id = JSON.stringify(names);
+        const index = arrayCounts.get(id) ?? 0;
+        arrayCounts.set(id, index + 1);
+        arrayTables.set(id, index);
+        resolved = [...names.slice(0, -1), names.at(-1)!, String(index)];
+      }
+      table = resolved;
+      if (table[0] === plugin && table.length <= parent.length &&
+          table.every((part, index) => String(part) === String(parent[index]))) {
+        activeParent = table;
+        insertAt = next;
+        insertTable = table;
+      } else activeParent = undefined;
+      continue;
+    }
+
+    if (activeParent) insertAt = next;
+    const full = [...table, ...names];
+    if (full.length < target.length && full.every((part, index) => String(part) === String(target[index])) &&
+        /^[\[{]/.test(code.slice(valueStart).trimStart())) inlineAncestor = true;
+    if (full.length !== target.length || full.some((part, index) => String(part) !== String(target[index]))) continue;
+    const replacement = readConfigPath(desired, parts);
+    if (replacement === undefined) return text.slice(0, start) + text.slice(next);
+    const valueEnd = start + code.replace(/[ \t]+$/, "").length;
+    return text.slice(0, start + valueStart) + inlineValue(replacement) + text.slice(valueEnd);
+  }
+
+  const replacement = readConfigPath(desired, parts);
+  const relativeParts = insertTable ? target.slice(insertTable.length) : [];
+  if (replacement !== undefined && !inlineAncestor && insertAt !== undefined && insertTable &&
+      !relativeParts.some(part => typeof part === "number")) {
+    const relative = relativeParts.map(part => tomlKey(String(part))).join(".");
+    const newline = text.match(/\r?\n/)?.[0] ?? "\n";
+    const separator = insertAt > first && text[insertAt - 1] !== "\n" ? newline : "";
+    return text.slice(0, insertAt) + separator + relative + " = " + inlineValue(replacement) + newline + text.slice(insertAt);
+  }
+  return undefined;
+}
+
+function patchText(
+  text: string,
+  plugin: string,
+  changes: Map<string, ConfigValue>,
+  parts?: readonly (string | number)[],
+  expected?: ConfigRecord,
+  desired?: ConfigRecord,
+): string {
+  if (parts && expected && desired) {
+    const surgical = patchNestedAssignment(text, plugin, expected, desired, parts);
+    if (surgical !== undefined) return surgical;
+  }
   const newline = text.match(/\r?\n/)?.[0] ?? "\n";
   const first = text.startsWith("\uFEFF") ? 1 : 0;
   const output = [text.slice(0, first)];
@@ -291,7 +410,13 @@ function patchText(text: string, plugin: string, changes: Map<string, ConfigValu
 
 /** Commit a complete client patch in a single atomic replacement. The caller
  * validates the candidate against its schema and plugin before calling this. */
-export function patchConfig(path: string, plugin: string, expected: ConfigRecord, patch: ConfigPatch): void {
+export function patchConfig(
+  path: string,
+  plugin: string,
+  expected: ConfigRecord,
+  patch: ConfigPatch,
+  parts?: readonly (string | number)[],
+): void {
   const { bytes, info } = readEditSource(path);
   const before = parseConfig(bytes) as Table;
   const current = configSlice(before, plugin);
@@ -312,7 +437,7 @@ export function patchConfig(path: string, plugin: string, expected: ConfigRecord
   if (!changes.size) return;
 
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  const edited = Buffer.from(patchText(text, plugin, changes));
+  const edited = Buffer.from(patchText(text, plugin, changes, parts, current, desired));
   const after = parseConfig(edited) as Table;
   if (!isDeepStrictEqual(configSlice(after, plugin), desired, compare)) {
     throw new Error("Config edit did not produce the requested values.");
