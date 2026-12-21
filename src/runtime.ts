@@ -87,6 +87,7 @@ async function servePluginActions(home: string, id: string, auth: string, core: 
   let queue = Promise.resolve();
   const sockets = new Set<Socket>();
   const busySockets = new Set<Socket>();
+  let closing: Promise<void> | undefined;
   const server = createServer((socket) => {
     let body = "";
     let handled = false;
@@ -170,14 +171,26 @@ async function servePluginActions(home: string, id: string, auth: string, core: 
     throw error;
   }
 
+  function closeServer(): Promise<void> {
+    if (!closing) {
+      closing = new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+    return closing;
+  }
+
   return {
+    abort() {
+      for (const socket of sockets) socket.destroy();
+      void closeServer().catch(() => {});
+      if (process.platform !== "win32") rmSync(address, { force: true });
+    },
     async close() {
       for (const socket of sockets) {
         if (!busySockets.has(socket)) socket.destroy();
       }
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => error ? reject(error) : resolve());
-      });
+      await closeServer();
       await queue;
       if (process.platform !== "win32") rmSync(address, { force: true });
     },
@@ -357,9 +370,13 @@ export async function runtimeCommand(
   const stopped = Promise.withResolvers<void>();
   const timeout = Promise.withResolvers<never>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let ipc: Awaited<ReturnType<typeof servePluginActions>> | undefined;
   function stop() {
     stopped.resolve();
-    timer ??= setTimeout(() => timeout.reject(new Error("Windline runtime shutdown timed out.")), shutdownMs);
+    timer ??= setTimeout(() => {
+      timeout.reject(new Error("Windline runtime shutdown timed out."));
+      ipc?.abort();
+    }, shutdownMs);
   }
   const poll = setInterval(() => {
     if (existsSync(instance.request)) stop();
@@ -367,7 +384,6 @@ export async function runtimeCommand(
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   let core: Awaited<ReturnType<typeof startCore>> | undefined;
-  let ipc: Awaited<ReturnType<typeof servePluginActions>> | undefined;
   try {
     const starting = startCore({ home, log: line => io.err(terminalLine(line)) });
     core = await Promise.race([starting, timeout.promise]);
