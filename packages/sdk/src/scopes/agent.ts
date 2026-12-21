@@ -589,6 +589,9 @@ export interface AgentScope {
     patch: UpdateSessionPatch,
     opts: AgentAuthOptions,
   ): Promise<Session>;
+  /** Root delegation with agent.sessions.<id>.transfer. Reassigns an idle, standalone
+   * session to an existing non-root user. Message and run authorship stay intact. */
+  transferSession?(sessionId: SessionId, newOwnerUserId: string, opts: AgentAuthOptions): Promise<Session>;
   deleteSession(sessionId: SessionId, opts: AgentAuthOptions): Promise<void>;
   forkSession(sessionId: SessionId, opts: ForkSessionOptions): Promise<Session>;
   rewindSession(

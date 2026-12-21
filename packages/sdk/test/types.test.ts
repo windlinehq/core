@@ -60,6 +60,9 @@ const _principalReply: Parameters<AgentScope["respondToInteraction"]>[1] = {
 const _mixed: Parameters<AgentScope["getSessionMessages"]>[1] = { principalUserId: "writer", delegation: "proof" };
 // @ts-expect-error Sender authentication does not grant session administration.
 const _principalDelete: Parameters<AgentScope["deleteSession"]>[1] = _principalRead;
+const _optionalTransfer: AssertAssignable<undefined, AgentScope["transferSession"]> = true;
+// @ts-expect-error A channel principal cannot authorize ownership transfers.
+const _principalTransfer: Parameters<NonNullable<AgentScope["transferSession"]>>[2] = _principalRead;
 const _optionalMessageFile: AssertAssignable<undefined, AgentScope["getMessageFile"]> = true;
 const _optionalGetProjectConfig: AssertAssignable<undefined, AgentScope["getProjectConfig"]> = true;
 const _optionalPatchProjectConfig: AssertAssignable<undefined, AgentScope["patchProjectConfig"]> = true;
