@@ -19,6 +19,14 @@ async function git(dir: string, ...args: string[]) {
   return stdout.replace(/\r?\n$/, "");
 }
 
+// Git, Bun and the Windows shell may use different names for one checkout.
+function sameDirectory(a: string, b: string) {
+  if (a === b) return true;
+  const left = statSync(a, { bigint: true, throwIfNoEntry: false });
+  const right = statSync(b, { bigint: true, throwIfNoEntry: false });
+  return !!left && !!right && left.ino !== 0n && left.dev === right.dev && left.ino === right.ino;
+}
+
 async function prepare(row: UpdateRow, core: boolean) {
   const { dir } = row;
   // Never let Git walk up into a repository containing the Windline home.
@@ -31,14 +39,8 @@ async function prepare(row: UpdateRow, core: boolean) {
     return;
   }
   const root = await git(dir, "rev-parse", "--show-toplevel");
-  if (realpathSync(root) !== realpathSync(dir)) {
-    // Git and Bun can spell the same Windows directory differently. Only
-    // accept an alternate spelling when both paths identify the same file.
-    const expected = statSync(dir, { bigint: true });
-    const actual = statSync(root, { bigint: true });
-    if (expected.ino === 0n || expected.dev !== actual.dev || expected.ino !== actual.ino) {
-      throw new Error("Unexpected Git checkout root");
-    }
+  if (!sameDirectory(realpathSync(root), realpathSync(dir))) {
+    throw new Error("Unexpected Git checkout root");
   }
   return realpathSync(resolve(dir, await git(dir, "rev-parse", "--git-common-dir")));
 }
@@ -80,7 +82,7 @@ async function stashChanges(row: UpdateRow, signal: AbortSignal) {
 // can select another set of plugins without moving the executable.
 function installedCli(core: string) {
   const dir = resolve(import.meta.dir, "..");
-  if (dir === core) return dir;
+  if (sameDirectory(dir, core)) return core;
   const entry = join(dir, "bin", "windline.ts");
   if (Bun.main !== entry) return;
   const launcher = Bun.which("windline");
