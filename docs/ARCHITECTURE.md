@@ -78,7 +78,7 @@ flowchart TB
 
 ### Lifecycle
 
-Plugins start in dependency order (providers before required consumers, ties by plugin name) and unload in reverse start order on `core.stop()`. Core also supports clean single-plugin unload via `core.unload(name, reason?)`. Applying plugin file changes uses restart-only lifecycle.
+Plugins start in dependency order (providers before required consumers, ties by plugin name) and unload in reverse start order on `core.stop()`. A running host can [load, disable, enable or reload a plugin](PLUGINS.md#live-plugin-changes). Core applies these operations one at a time. The CLI sends each request to the runtime that owns the Windline home. It never needs to start a second copy of the plugins to apply a live change.
 
 ### Crashes and built-in lifecycle events
 

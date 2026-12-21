@@ -64,8 +64,8 @@ Plugin authors can import these types from `@windline/sdk`.
 A plugin is eligible once every required scope has a started provider for its
 exact name and version. Core starts eligible plugins in plugin name order. Each
 successful `init` registers the plugin for every scope in `provides`. Wanted
-scopes never delay startup. `missingWantedScopes` lists the wanted scopes with
-no started provider when `init` runs.
+scopes never delay startup. Read `context.missingWantedScopes` again after
+a plugin change to see which wanted scopes still lack a provider.
 
 When no further plugin can start, core rejects each remaining plugin and lists
 its missing required scopes. This includes cycles that have no started provider
@@ -79,7 +79,36 @@ eligible plugins.
 `cliInvocation`. It returns the resolved `home`, `dbPath`, started `plugins`, `rejected`,
 `crashed`, `unloadErrors`, scope registry lookups, host `permissions` and
 `tokens` handles, `getRootCliToken()`, `runPlugin(name, args)`, `stop()`,
-`unload(name, reason?)`, `mia(name, reason)`, and `crash(name, reason)`.
+`unload(name, reason?)`, `mia(name, reason)`, `crash(name, reason)` and the
+methods below.
+
+## Live plugin changes
+
+Host applications use the installed plugin's canonical name. Await each call
+before relying on the new set of providers.
+
+| Method | Effect |
+| --- | --- |
+| `core.load(name)` | Starts a newly installed plugin in the current process. |
+| `core.disable(name)` | Stops the plugin and keeps it disabled after restart. |
+| `core.enable(name)` | Turns the plugin back on and retries plugins waiting for its scopes. |
+| `core.reload(name)` | Reads the manifest and plugin source again and starts the plugin with the new code. |
+
+If a required scope loses its last provider, Core also stops the plugins
+that require it. A plugin that merely wants that scope stays active. Use
+`core:PluginPostLoad` to refresh choices after a batch and `core:PluginUnloaded`
+to remove unavailable choices. A plugin that starts halfway through a batch
+can read the full provider list even if it missed an earlier load event.
+
+Core waits for outstanding scope calls before a live teardown. Release any
+other resources you own in `unload()`, including timers, sockets and background
+workers. Keep partially initialized resources local until startup succeeds
+and clean them up if `init` fails.
+
+Reload reads the plugin's own files, including local imports. Restart the
+runtime after updating third-party dependencies or Core. If a module imports
+a missing export, Bun can keep the broken module in memory. Fix that import
+and restart the runtime.
 
 ## Config and logger
 

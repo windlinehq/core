@@ -57,7 +57,7 @@ and the core permissions SQLite database in the Windline data directory.
 
 ## 6. Lifecycle, crashes, and built-in events
 
-- [x] Implement restart-only load, ready, and unload lifecycle with `core.stop()` unloading in reverse start order and `core.unload(name, reason?)` for clean single-plugin unload.
+- [x] Support live plugin changes, clean single-plugin unload via `core.unload(name, reason?)` and reverse start order on `core.stop()`.
 - [x] Survive plugin crashes and take down required dependents transitively while keeping wanted consumers running.
 - [x] Emit built-in lifecycle events `core:PluginKIA`, `core:PluginMIA`, and `core:PluginUnloaded` with `{ plugin, scopes, severity: "fatal" | "minor", reason }`.
 - [x] Expose `core.mia(name, reason)` and optional `scopeCallTimeoutMs` automatic MIA detection.
