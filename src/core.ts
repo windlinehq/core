@@ -455,9 +455,18 @@ export async function startCore(options: StartCoreOptions = {}) {
     const loaded: string[] = [];
     const failed = [...initialFailed];
     while (pending.length > 0) {
-      const next = pending.findIndex(({ manifest }) => manifest.require.every(registry.hasProvider));
-      if (next === -1) break;
-      const [plugin] = pending.splice(next, 1);
+      const eligible = pending.filter(({ manifest }) => manifest.require.every(registry.hasProvider));
+      if (!eligible.length) break;
+
+      // A consumer can call a specific provider during init, even when another
+      // provider for the same scope is already running. Prefer to try them all.
+      function firstWithoutWaits(providers: RegisteredPlugin[]) {
+        const scopes = new Set(providers.flatMap(({ manifest }) => manifest.provides));
+        return eligible.find(({ manifest }) => !manifest.want.some(ref => scopes.has(ref)));
+      }
+      // Ignore blocked providers, then break optional cycles in batch order.
+      const plugin = firstWithoutWaits(pending) ?? firstWithoutWaits(eligible) ?? eligible[0];
+      pending.splice(pending.indexOf(plugin), 1);
       const { name } = plugin.manifest;
       try {
         await startPlugin(plugin, configSnapshot, live);

@@ -62,10 +62,16 @@ The context passed to `init` contains:
 Plugin authors can import these types from `@windline/sdk`.
 
 A plugin is eligible once every required scope has a started provider for its
-exact name and version. Core starts eligible plugins in plugin name order. Each
-successful `init` registers the plugin for every scope in `provides`. Wanted
-scopes never delay startup. Read `context.missingWantedScopes` again after
-a plugin change to see which wanted scopes still lack a provider.
+exact name and version. Each successful `init` registers the plugin for every
+scope in `provides`.
+
+Core tries to start all providers of a wanted scope in the same batch before
+the consumer, so its `init` can call a named provider. If no plugin can make
+progress, Core ignores providers whose requirements are still unmet, then
+breaks optional cycles in batch order (plugin name order at startup).
+Missing or failed wanted providers never prevent a plugin from starting.
+Check `context.missingWantedScopes` again after a plugin change to see which
+wanted scopes still lack a provider.
 
 When no further plugin can start, core rejects each remaining plugin and lists
 its missing required scopes. This includes cycles that have no started provider

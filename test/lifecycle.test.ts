@@ -209,7 +209,7 @@ test("crash removes a provider, revokes its handles, and keeps a wanted consumer
     expect(core.unloadErrors).toEqual([{ name: "provider", reason: "Unload failed." }]);
     expect(logs).toEqual(['Plugin "provider" crashed. Example crash.', 'Plugin "provider" failed to unload. Unload failed.']);
     expect(dropped.unloaded).toBe(1);
-    expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["consumer", "support"]);
+    expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["support", "consumer"]);
     expect(core.providers("agent@1")).toEqual([]);
     expect(core.consumers("agent@1")).toEqual(["consumer"]);
     expect(core.consumers("context@1")).toEqual(["consumer"]);

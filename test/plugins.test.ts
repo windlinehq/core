@@ -146,7 +146,7 @@ test("registers valid plugins and skips missing required scopes transitively", a
   });
 });
 
-test("starts required providers first and reports wanted scopes missing at init", async () => {
+test("starts required and wanted providers before init and reports absent scopes", async () => {
   await withTempHome(async (home, start) => {
     await writePlugin(home, "z-provider", { provides: ["separate@1"] },
       'export default { scopes: { "separate@1": {} }, init() {} };');
@@ -169,15 +169,31 @@ test("starts required providers first and reports wanted scopes missing at init"
 
     const core = await start();
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual([
-      "y-provider", "a-consumer", "z-later", "z-provider",
+      "y-provider", "z-later", "a-consumer", "z-provider",
     ]);
     expect(core.rejected).toEqual([]);
     expect(core.providers("feature@1")).toEqual(["y-provider"]);
     expect(core.providers("separate@1")).toEqual(["z-provider"]);
     expect(core.providers("later@1")).toEqual(["z-later"]);
     expect(JSON.parse(await readFile(join(home, "data", "a-consumer", "wanted.json"), "utf8"))).toEqual([
-      "absent@1", "later@1",
+      "absent@1",
     ]);
+  });
+});
+
+test("wanted cycles and failed providers do not block startup", async () => {
+  await withTempHome(async (home, start) => {
+    await writePlugin(home, "first", { provides: ["first@1"], want: ["second@1", "failed@1"] },
+      'export default { scopes: { "first@1": {} }, init() {} };');
+    await writePlugin(home, "second", { provides: ["second@1"], want: ["first@1"] },
+      'export default { scopes: { "second@1": {} }, init() {} };');
+    await writePlugin(home, "third", { provides: ["failed@1"] },
+      'export default { scopes: { "failed@1": {} }, init() { throw new Error("Unavailable"); } };');
+
+    const core = await start({ log() {} });
+    expect(core.rejected.map(({ name }) => name)).toEqual(["third"]);
+    expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["first", "second"]);
+    expect(core.providers("failed@1")).toEqual([]);
   });
 });
 

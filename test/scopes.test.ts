@@ -28,15 +28,15 @@ test("lists started providers and consumers by scope ref", async () => {
     const core = await start({ log() {} });
     expect(core.rejected.map(({ name }) => name)).toEqual(["c-blocked"]);
     expect(core.providers("example@1")).toEqual(["provider"]);
-    expect(core.consumers("example@1")).toEqual(["b-wanted", "a-required"]);
+    expect(core.consumers("example@1")).toEqual(["a-required", "b-wanted"]);
     expect(core.providers("absent@1")).toEqual([]);
     expect(core.consumers("absent@1")).toEqual(["b-wanted"]);
     expect(core.providers("missing@1")).toEqual([]);
     expect(core.consumers("missing@1")).toEqual([]);
     expect(core.listScopes()).toEqual([
-      { ref: "example@1", providers: ["provider"], consumers: ["b-wanted", "a-required"] },
-      { ref: "absent@1", providers: [], consumers: ["b-wanted"] },
+      { ref: "example@1", providers: ["provider"], consumers: ["a-required", "b-wanted"] },
       { ref: "example@2", providers: ["provider"], consumers: [] },
+      { ref: "absent@1", providers: [], consumers: ["b-wanted"] },
     ]);
 
     const providerNames = core.providers("example@1");
@@ -49,7 +49,7 @@ test("lists started providers and consumers by scope ref", async () => {
     listings[0].consumers.pop();
     listings.pop();
     expect(core.providers("example@1")).toEqual(["provider"]);
-    expect(core.consumers("example@1")).toEqual(["b-wanted", "a-required"]);
+    expect(core.consumers("example@1")).toEqual(["a-required", "b-wanted"]);
     expect(core.listScopes()).toHaveLength(3);
     expect(core.listScopes()[0].ref).toBe("example@1");
   });
@@ -155,16 +155,17 @@ test("calls sync and async provider methods with the given arguments", async () 
 
 test("calls a wanted scope after its provider starts", async () => {
   await withTempHome(async (home, start) => {
-    const consumer = await writePlugin(home, "consumer", { want: ["example@1"] }, `
+    const consumer = await writePlugin(home, "consumer", { provides: ["gate@1"], want: ["example@1"] }, `
       export let callProvider: () => Promise<unknown>;
       export default {
+        scopes: { "gate@1": {} },
         init({ scope }) {
           const handle = scope("example@1");
           callProvider = () => handle.call("run");
         },
       };
     `);
-    await writePlugin(home, "provider", { provides: ["example@1"] }, `
+    await writePlugin(home, "provider", { provides: ["example@1"], require: ["gate@1"] }, `
       export default {
         scopes: { "example@1": { run(_call: unknown) { return "provider result"; } } },
         init() {},

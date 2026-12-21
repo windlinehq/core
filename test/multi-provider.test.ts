@@ -72,6 +72,28 @@ test.each(["context@1", "unlisted@1"] as const)("duplicate providers for %s fail
   });
 });
 
+test("init can call a named optional provider even when another provider starts first", async () => {
+  await withTempHome(async (home, start) => {
+    await writePlugin(home, "agent", { provides: ["agent@1"] }, providerSource("agent@1", "agent"));
+    await writePlugin(home, "backup", { provides: ["secret@1"] }, providerSource("secret@1", "backup"));
+    const directory = await writePlugin(home, "discord", { require: ["agent@1"], want: ["secret@1"] }, `
+      export let result;
+      export default {
+        async init({ scopes }) {
+          result = await scopes.call("secret@1", "localsecret", "run");
+        },
+      };
+    `);
+    await writePlugin(home, "localsecret", { provides: ["secret@1"], require: ["store@1"] },
+      providerSource("secret@1", "localsecret"));
+    await writePlugin(home, "store", { provides: ["store@1"] }, providerSource("store@1", "store"));
+
+    const core = await start({ log() {} });
+    expect(core.rejected).toEqual([]);
+    expect((await loadPlugin(directory)).result.provider).toBe("localsecret");
+  });
+});
+
 test("provider lists are sorted snapshots of started providers", async () => {
   await withTempHome(async (home) => {
     await writePlugin(home, "a-second", { provides: ["tools@1"], require: ["gate@1"] }, providerSource("tools@1", "a-second"));
@@ -84,7 +106,7 @@ test("provider lists are sorted snapshots of started providers", async () => {
     const core = await startCore({ home, log() {} });
     try {
       const { context }: { context: PluginContext } = await loadPlugin(directory);
-      expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["consumer", "z-first", "a-second"]);
+      expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["z-first", "a-second", "consumer"]);
       const names = context.scopes.providers("tools@1");
       expect(names).toEqual(["a-second", "z-first"]);
       expect(context.scopes.providers("secret@1")).toEqual([]);
