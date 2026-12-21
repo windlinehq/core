@@ -131,6 +131,12 @@ async function resolveInstalledPlugin(home: string, identifier: string): Promise
   return matches[0]!;
 }
 
+function quotePluginArgument(name: string): string {
+  if (/^[A-Za-z0-9_.-]+$/.test(name)) return name;
+  if (process.platform === "win32") return `'${name.replaceAll("'", "''")}'`;
+  return `'${name.replaceAll("'", "'\\''")}'`;
+}
+
 async function checkHome(home: string) {
   const directory = await stat(home).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") {
@@ -372,7 +378,7 @@ export async function runCli(
         io.out(ui.color ? ui.pc.green(line) : line);
         const message = terminalLine(
           `Plugin ${JSON.stringify(name)} was installed, but runtime activation failed: ${errorMessage(error)} ` +
-          `Retry with "windline plugin reload <canonical-name>" or "windline runtime restart".`,
+          `Retry with "windline plugin reload ${quotePluginArgument(name)}" or "windline runtime restart".`,
         );
         io.err(ui.color ? ui.pc.red(message) : message);
         return 1;

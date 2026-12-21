@@ -693,7 +693,7 @@ test("reserved plugin verbs keep their arity and canonical-name escape hatch", a
 
     const list = await invokeCli(["plugin", "list"], { home });
     expect(list.code).toBe(0);
-    expect(list.out).toEqual(['"install" ok', '"list" ok', '"run" ok']);
+    expect(list.out).toEqual(['"disable" ok', '"enable" ok', '"install" ok', '"list" ok', '"reload" ok', '"run" ok']);
     for (const args of [["plugin", "list", "extra"], ["plugin", "install"], ["plugin", "install", "source", "extra"],
       ["plugin", "run"], ["plugin", "enable"], ["plugin", "disable", "ready", "extra"], ["plugin", "reload", "ready", "extra"]]) {
       expect(await invokeCli(args, { home })).toMatchObject({ code: 2, out: [] });

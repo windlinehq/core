@@ -223,7 +223,9 @@ bun install --production --frozen-lockfile --ignore-scripts --force
 ```
 
 The `--force` flag replaces the old link even when the linked SDK has the
-same version. Restart the runtime after updating the affected plugins.
+same version. Use `windline plugin reload <name-or-shortname>` for each
+changed plugin while Windline is running. Start Windline to load changes made
+while it was stopped.
 Fresh installs already use the pinned package.
 
 **Local changes are stashed before pulling.** Windline saves tracked and
@@ -338,7 +340,9 @@ prompt exits with status 130. Use `windline plugin install --help` for usage.
   before copying. Later edits to the checkout leave the copy unchanged.
 - **Symlink** points directly to the source folder using an absolute link
   (a junction on Windows). Prepare dependencies in that folder yourself.
-  Keep it in place and restart Windline after editing the plugin.
+  Keep it in place. Use `windline plugin reload <name-or-shortname>` after
+  editing while Windline is running. Start Windline to load edits made while
+  it is stopped.
   `windline update` skips linked folders and copies without Git metadata.
 
 Install only trusted code. For copies and Git clones with a `package.json`,
