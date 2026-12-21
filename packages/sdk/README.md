@@ -16,6 +16,19 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Plugin loading in 0.6.0
+
+Subscribe to `core:PluginPostLoad` to refresh a catalog once Core finishes
+starting plugins or applying a live change. Its `PluginPostLoadEvent` lists
+the names that started in `plugins` and those that could not start in `failed`.
+Read the current providers from `context.scopes.providers(ref)`.
+
+For individual plugins, `core:PluginPreLoad` runs before import and
+`core:PluginLoaded` runs when the plugin's scopes are callable. Both carry
+a `PluginLoadEvent` with the plugin name and provided scopes. The event
+keys are available in `CORE_PLUGIN_LOAD_EVENTS`. Upgrade Core before
+adding these hooks to a plugin manifest. Older hosts reject unknown hooks.
+
 ## Plugin commands in 0.5.1
 
 Core can pass a `PluginCliHost` as `invocation.cli` to a plugin's `run` method.
