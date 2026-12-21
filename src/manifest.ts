@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
-import { CORE_PLUGIN_LOAD_EVENTS, type IconData, type PluginManifest, type ScopeRef } from "@windline/sdk";
+import type { CoreEventKey, IconData, PluginManifest, ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
 
 const iconTypes = new Map<string, IconData["mimeType"]>([
@@ -14,12 +14,15 @@ const scopeRefPattern = /^[a-z][a-z0-9-]*@[1-9][0-9]*$/;
 const pluginShortnamePattern = /^[a-z][a-z0-9-]*$/;
 const reservedPluginShortnames: ReadonlySet<string> = new Set(["list", "install", "run"]);
 export const pluginStagingPrefix = ".install-";
+// The updater imports this module before it can rebuild the workspace SDK.
 export const CORE_LIFECYCLE_HOOKS: ReadonlySet<string> = new Set([
   "core:PluginKIA",
   "core:PluginMIA",
   "core:PluginUnloaded",
-  ...Object.values(CORE_PLUGIN_LOAD_EVENTS),
-]);
+  "core:PluginPreLoad",
+  "core:PluginLoaded",
+  "core:PluginPostLoad",
+] satisfies CoreEventKey[]);
 
 export function isInside(directory: string, path: string): boolean {
   const fromDirectory = relative(directory, path);
