@@ -7,6 +7,29 @@ import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 const loadHooks = ["core:PluginPreLoad", "core:PluginLoaded", "core:PluginPostLoad"];
 
+test("live actions respect discovery exclusions and a rejected reload keeps the original provider", async () => {
+  await withTempHome(async (home, start) => {
+    const directory = await writePlugin(home, "active", { provides: ["sample@1"] },
+      'export default { init() {}, scopes: { "sample@1": {} } };');
+    await writePlugin(home, "other", { provides: ["other@1"] },
+      'export default { init() {}, scopes: { "other@1": {} } };');
+    const core = await start({ log() {} });
+    await writePlugin(home, ".install-staging");
+    await expect(core.load(".install-staging")).rejects.toThrow("No installed plugin");
+    await expect(core.enable(".install-staging")).rejects.toThrow("No installed plugin");
+    await writeFile(join(home, "config.toml"), "[invalid");
+    await expect(core.reload("active")).rejects.toThrow("Cannot read config.toml");
+    expect(core.providers("sample@1")).toEqual(["active"]);
+    await writeFile(join(home, "config.toml"), "");
+    await writeFile(join(directory, "windline.json"), JSON.stringify({
+      name: "active", entry: "main.ts", provides: ["other@1"],
+    }));
+    await expect(core.reload("active")).rejects.toThrow("allows one provider");
+    expect(core.providers("sample@1")).toEqual(["active"]);
+    expect(await readDisabledPlugins(home)).toEqual(new Set());
+  });
+});
+
 test("cold and live load batches notify observers and retry newly satisfied dependencies", async () => {
   await withTempHome(async (home, start) => {
     const observerDir = await writePlugin(home, "observer", {

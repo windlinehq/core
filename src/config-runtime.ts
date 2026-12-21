@@ -476,8 +476,11 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     await acceptConfig(candidate);
   }
 
-  async function refresh(): Promise<void> {
-    await enqueue(reconcileDisk);
+  function refresh(): Promise<object> {
+    return enqueue(async () => {
+      await reconcileDisk();
+      return storedConfig;
+    });
   }
 
   async function detailsFor(plugin: ConfigPlugin, values: ConfigRecord, userId: string): Promise<ConfigDetails> {

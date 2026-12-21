@@ -340,7 +340,7 @@ export async function startCore(options: StartCoreOptions = {}) {
       configUnregister = undefined;
     }
     try {
-      await validateCandidate(plugin, undefined, live);
+      if (live) await validateCandidate(plugin);
       await events.emitCore("PluginPreLoad", { plugin: name, scopes: [...manifest.provides] });
       const fresh = importAttempts.has(name);
       importAttempts.add(name);
@@ -517,21 +517,22 @@ export async function startCore(options: StartCoreOptions = {}) {
     return { candidates, failed };
   }
 
-  async function validateCandidate(plugin: RegisteredPlugin, excludeName?: string, persistCollision = false): Promise<void> {
+  async function validateCandidate(plugin: RegisteredPlugin): Promise<void> {
+    const { name } = plugin.manifest;
+    const others = Array.from(started.values())
+      .filter(({ manifest }) => manifest.name !== name)
+      .map(({ manifest }) => manifest);
+    for (const folder of await listPluginFolders(home)) {
+      if (folder === name || disabled.has(folder) || started.has(folder)) continue;
+      const other = await readPluginManifest(home, folder).catch(() => undefined);
+      if (other) others.push(other.manifest);
+    }
     try {
-      checkScopeCardinality([plugin.manifest]);
-      const others = Array.from(started.values())
-        .filter(({ manifest }) => manifest.name !== (excludeName ?? plugin.manifest.name))
-        .map(({ manifest }) => manifest);
-      if (persistCollision) {
-        for (const folder of await listPluginFolders(home)) {
-          if (folder === plugin.manifest.name || disabled.has(folder) || started.has(folder)) continue;
-          try { others.push((await readPluginManifest(home, folder)).manifest); } catch {}
-        }
-      }
       for (const manifest of others) checkScopeCardinality([plugin.manifest, manifest]);
     } catch (error) {
-      if (persistCollision && errorMessage(error).includes("allows one provider")) {
+      // A new conflicting provider must not break the next startup. During
+      // reload the original provider is still running and keeps its state.
+      if (!started.has(name)) {
         await setPluginDisabled(home, plugin.manifest.name, true);
         disabled.add(plugin.manifest.name);
       }
@@ -667,6 +668,9 @@ export async function startCore(options: StartCoreOptions = {}) {
   }
 
   async function readInstalledCandidate(name: string): Promise<RegisteredPlugin> {
+    if (!(await listPluginFolders(home)).includes(name)) {
+      throw new NativeError(`No installed plugin named ${jsonStringify(name)}.`);
+    }
     const checked = await readPluginManifest(home, name);
     const dataDir = await ensurePluginDataDir(home, checked.manifest.name);
     return { ...checked, dataDir };
@@ -682,9 +686,9 @@ export async function startCore(options: StartCoreOptions = {}) {
       : `Plugin ${jsonStringify(name)} did not start because its required scopes are unavailable.`);
   }
 
-  async function loadInstalled(name: string, target: RegisteredPlugin): Promise<void> {
-    await configRuntime.refresh();
-    const configSnapshot = await readConfig(home);
+  async function loadInstalled(name: string, target: RegisteredPlugin, replacing?: StartedPlugin): Promise<void> {
+    const configSnapshot = await configRuntime.refresh();
+    if (replacing) await takeDownStarted(replacing, "Plugin reloaded.", "unload", true);
     const { candidates, failed } = await registeredCandidates(target);
     await loadBatch(candidates, failed, configSnapshot, true);
     if (!started.has(name)) throw lifecycleFailure(name);
@@ -776,10 +780,9 @@ export async function startCore(options: StartCoreOptions = {}) {
         checkRunning();
         if (disabled.has(name)) throw new NativeError(`Plugin ${jsonStringify(name)} is disabled. Use enable() first.`);
         const target = await readInstalledCandidate(name);
-        await validateCandidate(target, name, true);
         const active = started.get(name);
-        if (active) await takeDownStarted(active, "Plugin reloaded.", "unload", true);
-        await loadInstalled(name, target);
+        if (active) await validateCandidate(target);
+        await loadInstalled(name, target, active);
       });
     },
     async describePluginOverview(name: string) {

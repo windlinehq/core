@@ -75,7 +75,7 @@ declarations, config schema validation, and `init`, then continues starting
 eligible plugins.
 
 `startCore(options)` accepts `home`, `log`, `checkTimeoutMs`,
-`scopeCallTimeoutMs`, `tokenDefaultTtlMs`, `tokenMaxTtlMs`, `now`, and
+`scopeCallTimeoutMs`, `drainTimeoutMs`, `tokenDefaultTtlMs`, `tokenMaxTtlMs`, `now`, and
 `cliInvocation`. It returns the resolved `home`, `dbPath`, started `plugins`, `rejected`,
 `crashed`, `unloadErrors`, scope registry lookups, host `permissions` and
 `tokens` handles, `getRootCliToken()`, `runPlugin(name, args)`, `stop()`,
@@ -100,7 +100,11 @@ that require it. A plugin that merely wants that scope stays active. Use
 to remove unavailable choices. A plugin that starts halfway through a batch
 can read the full provider list even if it missed an earlier load event.
 
-Core waits for outstanding scope calls before a live teardown. Release any
+Disable and reload wait up to 10 seconds for outstanding scope calls by
+default. Hosts can set `drainTimeoutMs` between 1 and 25,000 milliseconds.
+On timeout, the plugin stays active and accepts calls again. If the new
+code fails after teardown, fix the plugin and retry the reload. Core
+does not restore the previous version automatically. Release any
 other resources you own in `unload()`, including timers, sockets and background
 workers. Keep partially initialized resources local until startup succeeds
 and clean them up if `init` fails.
