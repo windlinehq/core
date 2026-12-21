@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Option } from "@clack/prompts";
 import { commands, type Field } from "./cli-help";
 import { findConfigSlice, readConfig } from "./config";
+import { parseConfigPath } from "./config-path";
 import { terminalLine } from "./errors";
 import { listPluginFolders, readPluginManifest } from "./manifest";
 import { isValidPermissionNode } from "./permissions-match";
@@ -88,20 +89,27 @@ async function configField(prompts: Prompts, home: string, field: Field, [, acti
   const file = lstatSync(join(home, "config.toml"), { throwIfNoEntry: false });
   if (file && !file.isFile()) throw new Error("Expected config.toml to be a regular file.");
   const config = file ? await readConfig(home) : {};
+  const slice = field === "key" ? findConfigSlice(config, plugin) : undefined;
   const keys = field === "plugin"
     ? Object.keys(config).filter(key => findConfigSlice(config, key))
-    : Object.keys(findConfigSlice(config, plugin) ?? {});
+    : Object.keys(slice ?? {});
   const bare = (key: string) => /^[A-Za-z0-9_-]+$/.test(key);
   const choices = keys.filter(bare);
-  if (action === "unset") return choose(prompts, label, choices, "No matching config keys. Try windline config show.");
+  if (action === "unset" && !choices.some(key => typeof slice?.[key] === "object")) {
+    return choose(prompts, label, choices, "No matching config keys. Try windline config show.");
+  }
   if (choices.length) {
     const selected = await prompts.select(label, [
-      ...choices.map(value => ({ value })), { value: "", label: "Enter a new name" },
+      ...choices.map(value => ({ value })), { value: "", label: field === "key" ? "Enter a key path" : "Enter a new name" },
     ], true);
     if (selected) return selected;
   }
-  return prompts.text(label, field === "plugin" ? "agent" : "enabled",
+  if (field === "plugin") return prompts.text(label, "agent",
     value => bare(value) ? undefined : "Use letters, digits, underscores or hyphens.");
+  return prompts.text(label, "routes[0].mode", value => {
+    try { parseConfigPath(value); }
+    catch { return "Enter a key or path such as routes[0].mode."; }
+  });
 }
 
 async function promptField(prompts: Prompts, home: string, field: Field, args: string[]): Promise<string[]> {

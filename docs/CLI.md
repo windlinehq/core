@@ -72,8 +72,8 @@ reference.
 | `windline config show` | UTF-8 text of `config.toml`, with comments and line endings as written. |
 | `windline config show <plugin>` | The named TOML table as indented JSON. An absent table is an error. The plugin need not be installed. |
 | `windline config validate` | Parses `config.toml` with the 1 MiB limit and validates each installed plugin's slice against its declared JSON Schema 2020-12 `config` schema. |
-| `windline config set <plugin> <key> <value>` | Sets one key in the plugin's config table. Creates the file or table if needed. |
-| `windline config unset <plugin> <key>` | Removes one key's line and leaves its table. An absent key is an error. |
+| `windline config set <plugin> <key> <value>` | Sets a key, nested field or array item. Creates the file or table if needed. |
+| `windline config unset <plugin> <key>` | Removes a key or array item. An absent key is an error. |
 | `windline plugin list` | One line per plugin folder in name order, with its quoted name, disabled state, manifest status or rejection reason. |
 | `windline plugin install` | Choose a Git remote or a local folder. Prints the installed plugin’s manifest name. See [Installing plugins](#installing-plugins) for flags. |
 | `windline plugin enable <name-or-shortname>` | Enables a plugin immediately in a running runtime, or persists the change for the next start when the runtime is stopped. |
@@ -290,26 +290,37 @@ or restart the runtime. If the new plugin conflicts with a running provider
 of a single-provider scope, Windline leaves the new plugin disabled. Disable
 the old provider before enabling the replacement.
 
-`config set` and `config unset` take bare TOML keys (ASCII letters, digits,
-underscores, and hyphens). A plugin's top-level table header can use bare or
-quoted syntax. Pass the value as a single argument in TOML syntax, for example
-`true`, `'[1, 2]'`, or `'"text"'` in a shell. Fully specified edits print nothing.
+Use the canonical plugin name and a key relative to its table. Separate map
+keys with dots. A decimal string on a map stays a string, including IDs
+larger than JavaScript's safe integer range. A nested `*` selects the literal
+key named `*`. Quote paths containing brackets or asterisks in your shell.
 
-Replacing a value keeps the line's spacing around `=` and its trailing comment.
-Unsetting removes the line, including any comment on it. New keys go immediately
-before the next table header, after any blank lines or comments there. If there
-is no next header, the key goes at the end of the file. New tables go at the
-end of the file too. Inserted lines use the file's first line ending, or LF if
-the file has none.
+```sh
+windline config set example 'guilds.123.channels.*.requireMention' true
+windline config set example guilds.123.channels.456.requireMention false
+windline config set example 'allowFrom[0]' '"123"'
+windline config set example 'routes[0]' '{ spaceId = "space", mode = "reply" }'
+windline config set example routes.0.mode '"subscribe"'
+windline config unset example 'routes[0]'
+```
 
-An existing plugin table needs its own `[plugin]` header. The commands refuse
-edits through dotted tables or keys, array tables, and inline tables. They also
-refuse quoted target keys, values that span multiple lines, and input values
-with line breaks or trailing comments. They refuse unparseable TOML (including
-duplicate definitions), symlinked files, and edits that exceed 1 MiB or change
-another setting. Existing config files over 1 MiB are rejected. Edits replace
-the file atomically and keep its mode. Core reads config once at startup, so
-changes take effect on the next core start.
+Both `routes.0` and `routes[0]` address the first element of an existing
+array. Use brackets to create an array when its parent is missing. An index
+equal to the length appends. Gaps and negative indices fail. Removing an
+element shifts the remaining items down. Removing a missing path fails.
+
+Pass a TOML value as one argument. Newlines and trailing comments in the
+argument are rejected. Direct single-key edits require a bare assignment
+in a direct plugin table and preserve the line's spacing and trailing
+comment. Nested edits can also address dotted tables, inline tables and
+arrays of tables. Some edits rewrite the affected top-level value in inline
+TOML, which can change its layout. Back up hand-formatted config first.
+
+Core reparses edits before atomically replacing the file and preserves its
+mode. Files over 1 MiB, symlinks and invalid TOML are rejected. Use
+`windline config validate` to check plugin schemas. A running Core applies
+valid live fields automatically. Reload the affected plugin or restart the
+runtime for other fields.
 
 ## Installing plugins
 

@@ -158,3 +158,27 @@ test("complete commands and redirected calls never prompt", async () => {
     expect(result.out).toEqual([]);
   });
 });
+
+test("interactive config edits accept map IDs, literal fallbacks and array positions", async () => {
+  await withTempHome(async home => {
+    const path = join(home, "config.toml");
+    const prefix = "guilds.1492224698254360616.channels";
+    const channel = prefix + ".1557762158287134921";
+    const set = (key: string, value: string) => invoke(home, ["config", "set", "discord"], ["", key, value]);
+    await writeFile(path, '[discord]\nallowFrom = ["*"]\n');
+    expect((await set(prefix + ".*.requireMention", "true")).code).toBe(0);
+    expect((await set(channel + ".requireMention", "false")).code).toBe(0);
+    expect((await set(channel + ".systemPrompt", '"A private instruction"')).out.join(" ")).not.toContain("private");
+    expect((await set("allowFrom[1]", '"new"')).code).toBe(0);
+    expect((await invoke(home, ["config", "unset", "discord"], ["", "allowFrom.0", true])).code).toBe(0);
+    expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({
+      discord: {
+        allowFrom: ["new"],
+        guilds: { "1492224698254360616": { channels: {
+          "*": { requireMention: true },
+          "1557762158287134921": { requireMention: false, systemPrompt: "A private instruction" },
+        } } },
+      },
+    });
+  });
+});
