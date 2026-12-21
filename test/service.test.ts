@@ -1,11 +1,14 @@
 import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { writeTestTool } from "./tool-fixtures";
 import { serviceCommand, serviceLogs } from "../src/service";
 import { withTempHome } from "./plugin-fixtures";
 
 const cli = join(import.meta.dir, "../bin/windline.ts");
-const service = join(import.meta.dir, "../src/service.ts");
+const service = pathToFileURL(join(import.meta.dir, "../src/service.ts")).href;
+const uid = process.getuid?.() ?? 501;
 
 // Run the real CLI for Linux and exercise the other adapters against local
 // stand-ins for the platform tools. Never register a service in the test user account.
@@ -14,19 +17,24 @@ function fixture(root: string, platform: "linux" | "darwin") {
   mkdirSync(home);
   const calls = join(root, "calls");
   const env = {
-    ...process.env, HOME: root, XDG_CONFIG_HOME: root, WINDLINE_HOME: home,
+    ...process.env, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root, WINDLINE_HOME: home,
     PATH: root + delimiter + process.env.PATH,
   };
   function tool(name: string, script = "") {
-    writeFileSync(join(root, name), `#!/bin/sh
-echo "${name} $*" >> "$HOME/calls"
-${script}
-`, { mode: 0o700 });
+    return writeTestTool(root, name, `
+      import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+      const args = process.argv.slice(2);
+      appendFileSync(${JSON.stringify(calls)}, "${name} " + args.join(" ") + "\\n");
+      ${script}
+    `);
   }
   function invoke(action: string, code = 0) {
-    const script = `import {serviceCommand} from ${JSON.stringify(service)};
+    const script = `import { serviceCommand } from ${JSON.stringify(service)};
+      import { homedir } from "node:os";
+      if (homedir() !== process.env.HOME) throw new Error("Expected an isolated service home");
+      process.getuid ??= () => ${uid};
       serviceCommand(process.argv[1], process.env.WINDLINE_HOME, "${platform}")`;
-    const args = platform === "linux" ? [cli, "service", action] : ["-e", script, action];
+    const args = platform === "linux" && process.platform === "linux" ? [cli, "service", action] : ["-e", script, action];
     const result = Bun.spawnSync([process.execPath, ...args], { env });
     expect(result.exitCode, result.stderr.toString()).toBe(code);
     return result.stderr.toString();
@@ -34,15 +42,15 @@ ${script}
   return { home, env, tool, invoke, calls: () => readFileSync(calls, "utf8") };
 }
 
-test.skipIf(process.platform !== "linux")("service manages a systemd user unit and preserves unmanaged files", async () => {
+test("service manages a systemd user unit and preserves unmanaged files", async () => {
   await withTempHome(async root => {
     const { home, tool, invoke, calls } = fixture(root, "linux");
-    tool("systemctl");
+    await tool("systemctl");
     const path = join(root, "systemd/user/windline.service");
     invoke("install");
     const unit = readFileSync(path, "utf8");
-    expect(unit).toContain(`ExecStart=:"${process.execPath}" "${cli}" "runtime" "start"`);
-    expect(unit).toContain(`Environment="WINDLINE_HOME=${home.replace("%", "%%")}"`);
+    expect(unit).toContain(`ExecStart=:${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} "runtime" "start"`);
+    expect(unit).toContain(`Environment=${JSON.stringify("WINDLINE_HOME=" + home.replace("%", "%%"))}`);
     expect(unit).toContain("Restart=on-failure");
     for (const action of ["stop", "start", "restart", "uninstall", "uninstall"]) invoke(action);
     expect(existsSync(path)).toBe(false);
@@ -61,16 +69,17 @@ test.skipIf(process.platform !== "linux")("service manages a systemd user unit a
     expect(invoke("uninstall", 1)).toContain("unmanaged");
     expect(readFileSync(path, "utf8")).toBe("# personal unit");
   });
-});
+}, 15_000);
 
-test.skipIf(process.platform === "win32")("launchd installs a per-user agent and can bootstrap it again after stop", async () => {
+test("launchd installs a per-user agent and can bootstrap it again after stop", async () => {
   await withTempHome(async root => {
     const { home, tool, invoke, calls } = fixture(root, "darwin");
-    tool("launchctl", `case "$1" in
-      print) test -f "$HOME/loaded" ;;
-      bootstrap) touch "$HOME/loaded" ;;
-      bootout) rm "$HOME/loaded" ;;
-    esac`);
+    await tool("launchctl", `
+      const loaded = ${JSON.stringify(join(root, "loaded"))};
+      if (args[0] === "print") process.exit(existsSync(loaded) ? 0 : 1);
+      if (args[0] === "bootstrap") writeFileSync(loaded, "");
+      if (args[0] === "bootout") unlinkSync(loaded);
+    `);
     const path = join(root, "Library/LaunchAgents/hq.windline.runtime.plist");
     invoke("install");
     const plist = readFileSync(path, "utf8");
@@ -79,11 +88,11 @@ test.skipIf(process.platform === "win32")("launchd installs a per-user agent and
     expect(plist).toContain("<key>RunAtLoad</key><true/>");
     for (const action of ["start", "stop", "start", "restart", "uninstall"]) invoke(action);
     expect(existsSync(path)).toBe(false);
-    expect(calls()).toContain(`launchctl kickstart gui/${process.getuid!()}/hq.windline.runtime`);
+    expect(calls()).toContain(`launchctl kickstart gui/${uid}/hq.windline.runtime`);
     expect(calls().match(/launchctl bootstrap /g)).toHaveLength(3);
     expect(calls().match(/launchctl bootout /g)).toHaveLength(3);
   });
-});
+}, 15_000);
 
 test("Windows creates and controls a sign-in task scoped to the user's SID", async () => {
   await withTempHome(async root => {
@@ -125,20 +134,41 @@ test("Windows creates and controls a sign-in task scoped to the user's SID", asy
   });
 });
 
-test.skipIf(process.platform !== "linux")("service logs reads recent entries without a working home and reports journal errors", async () => {
+function logCommand(watch = false) {
+  if (process.platform === "linux") return [process.execPath, cli, "service", "logs", ...(watch ? ["--watch"] : [])];
+  // Other hosts don't expose journal logs through the CLI. Exercise the Linux
+  // adapter in a child and use stdin to deliver Ctrl+C on Windows.
+  return [process.execPath, "-e", `
+    import { serviceLogs } from ${JSON.stringify(service)};
+    if (${watch} && process.platform === "win32") process.stdin.once("data", () => process.emit("SIGINT"));
+    try {
+      process.exitCode = await serviceLogs(${watch}, { out: console.log, err: console.error }, "linux");
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  `];
+}
+
+test("service logs reads recent entries without a working home and reports journal errors", async () => {
   await withTempHome(async root => {
     const { env, tool, calls } = fixture(root, "linux");
     env.WINDLINE_HOME = join(root, "missing");
-    const args = [process.execPath, cli, "service", "logs"];
-    tool("journalctl", "printf 'ready\\nplugin example: failed\\033[2J\\n'");
+    const args = logCommand();
+    await tool("journalctl", `
+      if (process.env.TEST_JOURNAL_ERROR) {
+        console.error("journal unavailable");
+        process.exit(1);
+      }
+      console.log("ready\\nplugin example: failed\\x1b[2J");
+    `);
     const result = Bun.spawnSync(args, { env });
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString()).toBe("ready\nplugin example: failed\\u{1b}[2J\n");
     expect(result.stderr.toString()).toBe("");
     expect(calls().trim()).toBe("journalctl --user -u windline.service --no-pager -n 100");
 
-    tool("journalctl", "echo 'journal unavailable' >&2; exit 1");
-    const failed = Bun.spawnSync(args, { env });
+    const failed = Bun.spawnSync(args, { env: { ...env, TEST_JOURNAL_ERROR: "1" } });
     expect(failed.exitCode).toBe(1);
     expect(failed.stderr.toString()).toBe("journal unavailable\n");
     expect(failed.stdout.toString()).toBe("");
@@ -150,12 +180,12 @@ test.skipIf(process.platform !== "linux")("service logs reads recent entries wit
   });
 });
 
-test.skipIf(process.platform !== "linux")("service logs --watch streams before exit and stops journalctl on Ctrl+C", async () => {
+test("service logs --watch streams before exit and stops journalctl on Ctrl+C", async () => {
   await withTempHome(async root => {
     const { env, tool, calls } = fixture(root, "linux");
-    tool("journalctl", 'echo "watching $$"; exec sleep 10');
-    const child = Bun.spawn([process.execPath, cli, "service", "logs", "--watch"], {
-      env, stdout: "pipe", stderr: "pipe",
+    await tool("journalctl", 'console.log("watching " + process.pid); await Bun.sleep(10000);');
+    const child = Bun.spawn(logCommand(true), {
+      env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
     });
     try {
       const { value } = await child.stdout.getReader().read();
@@ -163,7 +193,10 @@ test.skipIf(process.platform !== "linux")("service logs --watch streams before e
       expect(line).toMatch(/^watching \d+\n$/);
       expect(child.exitCode).toBeNull();
       expect(calls().trim()).toBe("journalctl --user -u windline.service --no-pager -n 100 --follow");
-      child.kill("SIGINT");
+      if (process.platform === "win32") {
+        child.stdin.write("interrupt");
+        child.stdin.end();
+      } else child.kill("SIGINT");
       expect(await child.exited).toBe(130);
       expect(() => process.kill(Number(line.split(" ")[1]), 0)).toThrow();
       expect(await new Response(child.stderr).text()).toBe("");
