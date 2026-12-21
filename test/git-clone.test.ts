@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
+import { withFakeGit } from "./git-fixtures";
+import { join } from "node:path";
 import { ensureHome } from "@windline/core";
 import { runCli } from "../src/cli";
 import { CloneStalledError, runClone } from "../src/git-clone";
@@ -11,42 +12,21 @@ import { withTempHome, writePlugin } from "./plugin-fixtures";
 const stallMs = 700;
 const stalledMessage = 'Clone stalled in "Receiving objects" at 42% (1.2 MiB received): no progress for 0.7s. ' +
   "Check the network connection and the plugin source, then try again.";
-const stalledGit = `
-  (
-    rate=100
-    while [ "$rate" -lt 200 ]; do
-      sleep 0.1
-      printf 'Receiving objects: 42%% (42/100), 1.20 MiB | %s KiB/s\\r' "$rate" >&2
-      printf 'Receiving objects: %s%%\\r' "$((rate % 100))" >&2
-      rate=$((rate + 1))
-    done
-  ) &
-  child=$!
-  trap 'wait "$child"; exit 1' TERM
-  printf '%s\\n' "$child" > "\${0%/*}/child.pid"
-  printf 'remote: Counting objects: 100%% (100/100), done.\\n' >&2
-  printf 'Receiving objects: 20%% (20/100), 600 KiB | 800 KiB/s\\r' >&2
-  printf 'Receiving objects: 42%% (42/100), 1.20 MiB | 800 KiB/s\\r' >&2
-  wait "$child"
-  exit 1
+const childScript = `
+  const child = Bun.spawn([bun, "-e", "await Bun.sleep(10000)"], { stderr: "inherit" });
+  writeFileSync(marker("child.pid"), String(child.pid));
 `;
-
-async function withFakeGit(root: string, script: string, run: (bin: string) => Promise<void>) {
-  const git = Bun.which("git");
-  if (!git) throw new Error("Git is required for the clone tests.");
-  const previous = process.env.PATH;
-  const bin = join(root, "bin");
-  await mkdir(bin);
-  const quotedGit = "'" + git.replaceAll("'", "'\\''") + "'";
-  await writeFile(join(bin, "git"), `#!/bin/sh\n${script}\nexec ${quotedGit} "$@"\n`, { mode: 0o755 });
-  process.env.PATH = previous === undefined ? bin : bin + delimiter + previous;
-  try {
-    await run(bin);
-  } finally {
-    if (previous === undefined) delete process.env.PATH;
-    else process.env.PATH = previous;
+const stalledGit = `
+  ${childScript}
+  report("remote: Counting objects: 100% (100/100), done.\\n");
+  report("Receiving objects: 20% (20/100), 600 KiB | 800 KiB/s\\r");
+  for (let rate = 100; rate < 200; rate++) {
+    report("Receiving objects: 42% (42/100), 1.20 MiB | " + rate + " KiB/s\\r");
+    report("Receiving objects: " + rate % 100 + "%\\r");
+    await Bun.sleep(100);
   }
-}
+  process.exit(1);
+`;
 
 async function expectChildExited(bin: string) {
   const pid = Number(await readFile(join(bin, "child.pid"), "utf8"));
@@ -127,7 +107,7 @@ test("reports a stalled install through the CLI", async () => {
 test("stalls in Connecting before Git prints progress", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    await withFakeGit(home, "trap '' TERM\nexec sleep 10", async () => {
+    await withFakeGit(home, 'process.on("SIGTERM", () => {}); await Bun.sleep(10000);', async () => {
       const error = await installPlugin(home, join(home, "source"), { stallMs }).catch((reason: unknown) => reason);
       expect(error).toBeInstanceOf(CloneStalledError);
       expect(error).toMatchObject({ phase: "Connecting", percent: undefined, bytes: undefined, stallMs });
@@ -143,16 +123,11 @@ test("lets a clone run past three stall windows while bytes or counts increase",
     const repo = await createSource(home);
     const window = 800;
     await withFakeGit(home, `
-      step=1
-      while [ "$step" -le 10 ]; do
-        sleep 0.26
-        if [ "$step" -le 5 ]; then
-          printf 'Receiving objects: 1%% (1/100), %s KiB | 200 KiB/s\\r' "$step" >&2
-        else
-          printf 'Receiving objects: %s%% (%s/100), 5 KiB | 200 KiB/s\\r' "$step" "$step" >&2
-        fi
-        step=$((step + 1))
-      done
+      for (let step = 1; step <= 10; step++) {
+        await Bun.sleep(260);
+        const count = step <= 5 ? 1 : step;
+        report("Receiving objects: " + count + "% (" + count + "/100), " + Math.min(step, 5) + " KiB | 200 KiB/s\\r");
+      }
     `, async () => {
       const started = performance.now();
       expect(await installPlugin(home, repo, { stallMs: window })).toBe("installed");
@@ -167,7 +142,7 @@ test("reports phases in order for a local Git clone", async () => {
     await ensureHome(home);
     const repo = await createSource(home);
     const phases = new Set<GitProgressPhase>();
-    await withFakeGit(home, "export GIT_PROGRESS_DELAY=0", async () => {
+    await withFakeGit(home, 'process.env.GIT_PROGRESS_DELAY = "0";', async () => {
       expect(await installPlugin(home, repo, {
         onProgress: ({ phase }) => phases.add(phase),
       })).toBe("installed");
@@ -200,23 +175,18 @@ test("does not start Git when the signal was already aborted", async () => {
     const controller = new AbortController();
     const reason = new Error("Install canceled.");
     controller.abort(reason);
-    await withFakeGit(home, `touch "\${0%/*}/started"`, async (bin) => {
+    await withFakeGit(home, `writeFileSync(marker("started"), "");`, async (bin) => {
       const error = await runClone("source", "staging", { signal: controller.signal })
         .catch((failure: unknown) => failure);
       expect(error).toBe(reason);
-      expect(await readdir(bin)).toEqual(["git"]);
+      expect(await readdir(bin)).not.toContain("started");
     });
   });
 });
 
 test("cleans up a child that keeps stderr open after Git exits", async () => {
   await withTempHome(async (home) => {
-    await withFakeGit(home, `
-      sleep 10 &
-      child=$!
-      printf '%s\\n' "$child" > "\${0%/*}/child.pid"
-      exit 0
-    `, async (bin) => {
+    await withFakeGit(home, `${childScript} child.unref(); process.exit(0);`, async (bin) => {
       await runClone("source", "staging", { stallMs: 1_000 });
       await expectChildExited(bin);
     });
@@ -228,10 +198,10 @@ test("treats a lower counter as a restarted progress phase", async () => {
     await ensureHome(home);
     const repo = await createSource(home);
     await withFakeGit(home, `
-      printf 'Receiving objects: 80%% (80/100), 10 KiB | 100 KiB/s\\r' >&2
-      sleep 1.5
-      printf 'Receiving objects: 1%% (1/100), 1 KiB | 100 KiB/s\\r' >&2
-      sleep 1.2
+      report("Receiving objects: 80% (80/100), 10 KiB | 100 KiB/s\\r");
+      await Bun.sleep(1500);
+      report("Receiving objects: 1% (1/100), 1 KiB | 100 KiB/s\\r");
+      await Bun.sleep(1200);
     `, async () => {
       expect(await installPlugin(home, repo, { stallMs: 2_000 })).toBe("installed");
     });

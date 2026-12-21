@@ -4,6 +4,7 @@ import { lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } fro
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureHome, startCore } from "@windline/core";
+import { writeFakeGit } from "./git-fixtures";
 import { runCli } from "../src/cli";
 import * as homeDirs from "../src/home";
 import { parsePluginSource } from "../src/plugin-install";
@@ -115,10 +116,12 @@ test("clones without templates or inherited Git configuration", async () => {
 test("overrides inherited Git and SSH prompts during clone", async () => {
   await withInstallHome(async (home, repo) => {
     const bin = join(home, "core");
-    await writeFile(join(bin, "git"), `#!/bin/sh
-printf '%s|' "$GIT_TERMINAL_PROMPT" "$GIT_ASKPASS" "$SSH_ASKPASS" "$SSH_ASKPASS_REQUIRE" "$GIT_SSH_COMMAND" >&2
-exit 1
-`, { mode: 0o755 });
+    await writeFakeGit(bin, `
+      const env = process.env;
+      report([env.GIT_TERMINAL_PROMPT, env.GIT_ASKPASS, env.SSH_ASKPASS, env.SSH_ASKPASS_REQUIRE,
+        env.GIT_SSH_COMMAND, ""].join("|"));
+      process.exit(1);
+    `);
     const result = installFromBin(home, repo, {
       PATH: bin,
       GIT_TERMINAL_PROMPT: "1",
@@ -135,7 +138,10 @@ exit 1
 test("narrows Git's inherited protocol list", async () => {
   await withInstallHome(async (home, repo) => {
     const bin = join(home, "core");
-    await writeFile(join(bin, "git"), '#!/bin/sh\nprintf "%s" "$GIT_ALLOW_PROTOCOL" >&2\nexit 1\n', { mode: 0o755 });
+    await writeFakeGit(bin, `
+      report(process.env.GIT_ALLOW_PROTOCOL);
+      process.exit(1);
+    `);
     const result = installFromBin(home, repo, { PATH: bin, GIT_ALLOW_PROTOCOL: "file:https:ext:http" });
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString().trim()).toBe("Cannot clone plugin source. file:https");
@@ -165,7 +171,7 @@ test.each(["directory", "empty directory", "file", "dangling symlink"])("leaves 
   });
 });
 
-test.skipIf(process.platform === "win32")("reserves the plugin path and keeps files added before rename", async () => {
+test("keeps competing files added before plugin publication", async () => {
   await withInstallHome(async (home, repo) => {
     commitFixture(repo);
     const plugins = join(home, "plugins");
@@ -173,7 +179,8 @@ test.skipIf(process.platform === "win32")("reserves the plugin path and keeps fi
     const rename = fs.rename;
     const publish = spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
       // A competing creator must not be able to claim the path and then lose it.
-      await expect(mkdir(to)).rejects.toMatchObject({ code: "EEXIST" });
+      if (process.platform === "win32") await mkdir(to);
+      else await expect(mkdir(to)).rejects.toMatchObject({ code: "EEXIST" });
       await writeFile(marker, "keep");
       await rename(from, to);
     });
@@ -265,7 +272,10 @@ test.each(["rename", "data directory creation"] as const)("cleans up after %s fa
 test("escapes controls in Git diagnostics", async () => {
   await withInstallHome(async (home, repo) => {
     const bin = join(home, "core");
-    await writeFile(join(bin, "git"), "#!/bin/sh\nprintf 'first\\033[0m\\nsecond\\n' >&2\nexit 1\n", { mode: 0o755 });
+    await writeFakeGit(bin, `
+      report("first\\x1b[0m\\nsecond\\n");
+      process.exit(1);
+    `);
     const result = installFromBin(home, repo, { PATH: bin });
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString()).toBe("Cannot clone plugin source. first\\u{1b}[0m\\u{a}second\n");

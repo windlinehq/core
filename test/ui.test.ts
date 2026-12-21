@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { withFakeGit } from "./git-fixtures";
+import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ensureHome } from "@windline/core";
 import { runCli } from "../src/cli";
@@ -117,23 +118,6 @@ async function createRepo(root: string, name = "source"): Promise<string> {
   return repo;
 }
 
-async function withFakeGit(root: string, script: string, run: () => Promise<void>) {
-  const git = Bun.which("git");
-  if (!git) throw new Error("Git is required for the UI tests.");
-  const previous = process.env.PATH;
-  const bin = join(root, "bin");
-  await mkdir(bin);
-  const quotedGit = "'" + git.replaceAll("'", "'\\''") + "'";
-  await writeFile(join(bin, "git"), `#!/bin/sh\n${script}\nexec ${quotedGit} "$@"\n`, { mode: 0o755 });
-  process.env.PATH = previous === undefined ? bin : bin + delimiter + previous;
-  try {
-    await run();
-  } finally {
-    if (previous === undefined) delete process.env.PATH;
-    else process.env.PATH = previous;
-  }
-}
-
 async function prepareHome(home: string) {
   await ensureHome(home);
   await writePlugin(home, "ready", { config: schema }, `
@@ -178,7 +162,7 @@ test("all commands keep today's text with an injected non-TTY UI", async () => {
       [["unknown"], 2, [], [usage]],
     ];
 
-    await withFakeGit(home, "sleep 0.3", async () => {
+    await withFakeGit(home, "await Bun.sleep(300);", async () => {
       for (const [args, code, out, err] of checks) {
         const result = await invoke(args, home, ui);
         expect(result).toEqual({ code, out, err });
@@ -255,16 +239,16 @@ test("raw config and schema output stays byte-identical in styled mode", async (
 test("styled install updates a long safe label and prints a green success line", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    const repo = await createRepo(home, "x".repeat(170) + "\u202e");
+    const repo = await createRepo(home, "x".repeat(process.platform === "win32" ? 100 : 170) + "\u202e");
     const { ui, stderr } = makeUi(true);
     const out: string[] = [];
     const err: string[] = [];
 
     await withFakeGit(home, `
-      printf 'Receiving objects: 25%% (25/100), 1.00 MiB | 800 KiB/s\\r' >&2
-      sleep 0.2
-      printf 'Receiving objects: 50%% (50/100), 2.00 MiB | 800 KiB/s\\r' >&2
-      sleep 0.4
+      report("Receiving objects: 25% (25/100), 1.00 MiB | 800 KiB/s\\r");
+      await Bun.sleep(200);
+      report("Receiving objects: 50% (50/100), 2.00 MiB | 800 KiB/s\\r");
+      await Bun.sleep(400);
     `, async () => {
       const code = await runCli(["plugin", "install", repo], {
         out: (line) => out.push(line), err: (line) => err.push(line),
@@ -293,10 +277,10 @@ test("styled clone errors escape Git controls after clearing the spinner", async
     const err: string[] = [];
 
     await withFakeGit(home, `
-      printf 'Receiving objects: 25%% (1/4), 1.00 MiB | 800 KiB/s\\r' >&2
-      sleep 0.4
-      printf 'fatal: bad \\033[2J injection\\n' >&2
-      exit 1
+      report("Receiving objects: 25% (1/4), 1.00 MiB | 800 KiB/s\\r");
+      await Bun.sleep(400);
+      report("fatal: bad \\x1b[2J injection\\n");
+      process.exit(1);
     `, async () => {
       const code = await runCli(["plugin", "install", repo], {
         out: (line) => out.push(line), err: (line) => err.push(line),
@@ -320,9 +304,8 @@ test("styled stalled install reports its phase and clears the spinner", async ()
     const err: string[] = [];
 
     await withFakeGit(home, `
-      trap 'exit 1' TERM
-      printf 'Receiving objects: 42%% (42/100), 1.20 MiB | 800 KiB/s\\r' >&2
-      sleep 10
+      report("Receiving objects: 42% (42/100), 1.20 MiB | 800 KiB/s\\r");
+      await Bun.sleep(10000);
     `, async () => {
       const code = await runCli(["plugin", "install", repo], {
         out: (line) => out.push(line), err: (line) => err.push(line),
