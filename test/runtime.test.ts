@@ -21,6 +21,55 @@ async function cleanup(child: ReturnType<typeof runtime>) {
   await child.exited;
 }
 
+test("plugin install and reload reach the same runtime and finish after post-load", async () => {
+  await withTempHome(async (home) => {
+    const trace = join(home, "load-events");
+    const events = ["core:PluginPreLoad", "core:PluginLoaded", "core:PluginPostLoad"];
+    await writePlugin(home, "observer", { want: ["sample@1"], hooks: events }, `
+      import { appendFileSync } from "node:fs";
+      let context;
+      async function end({ envelope: { event } }) {
+        const value = context.missingWantedScopes.length
+          ? "absent" : await context.scope("sample@1").call("value");
+        appendFileSync(${JSON.stringify(trace)}, process.pid + " " + event + " " + value + "\\n");
+      }
+      export default {
+        init(ctx) { context = ctx; },
+        hooks: Object.fromEntries(${JSON.stringify(events)}.map(key => [key, { end }])),
+      };
+    `);
+    const source = await writePlugin(join(home, "source"), "windline-sample", {
+      shortname: "sample", provides: ["sample@1"],
+    }, `
+      import { value } from "./helper";
+      export default { init() {}, scopes: { "sample@1": { value() { return value; } } } };
+    `);
+    const helper = join(source, "helper.ts");
+    await writeFile(helper, 'export const value = "original";');
+    const child = runtime(home);
+    try {
+      await ready(child);
+      async function change(value: string, ...args: string[]) {
+        await writeFile(trace, "");
+        const command = Bun.spawn([process.execPath, cli, "plugin", ...args], {
+          env: { ...process.env, WINDLINE_HOME: home }, stdout: "pipe", stderr: "pipe",
+        });
+        expect(await command.exited).toBe(0);
+        expect(await readFile(trace, "utf8")).toBe(
+          `${child.pid} PluginPreLoad absent\n${child.pid} PluginLoaded ${value}\n${child.pid} PluginPostLoad ${value}\n`,
+        );
+      }
+      await change("original", "install", "--local", source, "--symlink");
+      await writeFile(helper, 'export const value = "edited";');
+      await change("edited", "reload", "sample");
+      expect(await runtime(home, "stop").exited).toBe(0);
+      expect(await child.exited).toBe(0);
+    } finally {
+      await cleanup(child);
+    }
+  });
+}, 20_000);
+
 test("runtime starts inline once per home, restarts in order and stops even with leaked plugin handles", async () => {
   await withTempHome(async (home) => {
     const log = join(home, "events");
