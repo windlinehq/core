@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { devNull } from "node:os";
 import { delimiter, join } from "node:path";
 import { Writable } from "node:stream";
 import { ensureHome } from "@windline/core";
@@ -96,7 +95,7 @@ async function createRepo(root: string, name = "source"): Promise<string> {
   await writeFile(join(repo, "main.ts"), "export default { init() {} };\n");
   const env = {
     ...process.env,
-    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_COUNT: "0",
     GIT_CONFIG_PARAMETERS: undefined,

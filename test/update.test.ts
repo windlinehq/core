@@ -1,13 +1,12 @@
 import { expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { devNull } from "node:os";
 import { join } from "node:path";
 import { runCli } from "../src/cli";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 function git(dir: string, ...args: string[]) {
   const result = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", ...args], {
-    env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" },
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
   });
   if (!result.success) throw new Error(result.stderr.toString());
   return result.stdout.toString().trim();

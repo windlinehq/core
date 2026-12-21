@@ -1,4 +1,3 @@
-import { devNull } from "node:os";
 import { GitProgressParser, type GitProgressEvent, type GitProgressPhase } from "./git-progress";
 
 export const STALL_WINDOW_MS = 120_000;
@@ -18,7 +17,8 @@ export function gitEnvironment() {
     // Git translates the phase names and formats quantities using the locale.
     LC_ALL: "C",
     GIT_ALLOW_PROTOCOL: protocols.join(":"),
-    GIT_CONFIG_GLOBAL: devNull,
+    // Git for Windows recognizes /dev/null but rejects Node's \\.\nul device path.
+    GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_COUNT: "0",
     GIT_CONFIG_PARAMETERS: undefined,
@@ -38,7 +38,7 @@ export function gitEnvironment() {
 }
 
 export function gitCommand(...args: string[]) {
-  return ["git", "-c", `core.hooksPath=${devNull}`, "-c", "http.followRedirects=false", ...args];
+  return ["git", "-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", ...args];
 }
 
 function spawnTransfer(args: string[]) {

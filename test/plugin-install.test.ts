@@ -1,7 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { devNull } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureHome, startCore } from "@windline/core";
@@ -11,9 +10,9 @@ import { parsePluginSource } from "../src/plugin-install";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 function git(cwd: string, ...args: string[]) {
-  const result = Bun.spawnSync(["git", "-c", `core.hooksPath=${devNull}`, ...args], {
+  const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
     cwd, stderr: "pipe", stdout: "ignore",
-    env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0",
       GIT_CONFIG_PARAMETERS: undefined },
   });
   if (!result.success) throw new Error(result.stderr.toString());

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { devNull } from "node:os";
 import { delimiter, join } from "node:path";
 import { ensureHome } from "@windline/core";
 import { runCli } from "../src/cli";
@@ -69,7 +68,7 @@ async function expectChildExited(bin: string) {
 async function createSource(root: string) {
   const repo = await writePlugin(join(root, "fixtures"), "source", { name: "installed" });
   const env = {
-    ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0",
+    ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0",
     GIT_CONFIG_PARAMETERS: undefined,
     GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture",
     GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture",
