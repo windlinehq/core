@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { writeFakeGit } from "./git-fixtures";
 import { runCli } from "../src/cli";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
@@ -98,7 +100,7 @@ test("update does not pull a parent repository, follow directory links or touch 
   });
 });
 
-test.skipIf(process.platform === "win32")("interactive update shows concurrent progress and cancels active pulls", async () => {
+test("interactive update shows concurrent progress and cancels active pulls", async () => {
   await withTempHome(async home => {
     const upstream = join(home, "upstream");
     mkdirSync(upstream);
@@ -109,26 +111,47 @@ test.skipIf(process.platform === "win32")("interactive update shows concurrent p
     for (const name of ["core", "plugins/other"]) git(home, "clone", "--template=", upstream, name);
     const bin = join(home, "bin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "git"), `#!/bin/sh
-for arg do
-  if [ "$arg" = pull ]; then
-    printf 'Receiving objects: 42%% (42/100)\\r' >&2
-    exec sleep 30
-  fi
-done
-exec "$REAL_GIT" "$@"
-`, { mode: 0o700 });
+    await writeFakeGit(bin, `
+      if (process.argv.includes("pull")) {
+        report("Receiving objects: 42% (42/100)\\r");
+        await Bun.sleep(30000);
+      }
+    `);
+
+    const env = {
+      ...process.env, WINDLINE_HOME: home, TERM: "xterm-256color", NO_COLOR: "",
+      PATH: bin + delimiter + process.env.PATH,
+    };
+    // Exercise only the fixture repositories, even when running tests from an installed CLI.
+    const cli = pathToFileURL(join(import.meta.dir, "../src/cli.ts")).href;
+    const entry = `import { runCli } from ${JSON.stringify(cli)};`;
+    if (process.platform === "win32") {
+      // Bun's Unix PTY and kill(SIGINT) aren't available here. Deliver the
+      // interrupt inside the CLI process once both pull processes show progress.
+      const ui = pathToFileURL(join(import.meta.dir, "../src/ui.ts")).href;
+      const result = Bun.spawnSync([process.execPath, "-e", `
+        ${entry}
+        import { createUi } from ${JSON.stringify(ui)};
+        const ui = createUi();
+        ui.animate = true;
+        ui.stderr = { write(frame) {
+          const text = Bun.stripANSI(frame);
+          if (/core .*Pulling .*Receiving objects 42%/.test(text) &&
+              /other .*Pulling .*Receiving objects 42%/.test(text)) process.emit("SIGINT");
+        }};
+        process.exitCode = await runCli(["update"], { out: console.log, err: console.error }, { ui });
+      `], { env, timeout: 10000 });
+      expect(result.exitCode, result.stderr.toString()).toBe(130);
+      expect(result.stdout.toString()).toMatch(/core .*Cancelled/);
+      expect(result.stdout.toString()).toMatch(/other .*Cancelled/);
+      return;
+    }
 
     let screen = "";
-    // Exercise only the fixture repositories, even when running tests from an installed CLI.
-    const cli = join(import.meta.dir, "../src/cli.ts");
-    const script = `import { runCli } from ${JSON.stringify(cli)};
+    const script = `${entry}
       process.exitCode = await runCli(["update"], { out: console.log, err: console.error });`;
     const child = Bun.spawn([process.execPath, "-e", script], {
-      env: {
-        ...process.env, WINDLINE_HOME: home, TERM: "xterm-256color", NO_COLOR: "",
-        REAL_GIT: Bun.which("git")!, PATH: bin + ":" + process.env.PATH,
-      },
+      env,
       terminal: {
         cols: 100, rows: 24,
         data(_terminal, data) { screen += Buffer.from(data).toString(); },
@@ -150,7 +173,7 @@ exec "$REAL_GIT" "$@"
       child.terminal?.close();
     }
   });
-}, 10_000);
+}, 15_000);
 
 test("update refreshes the invoking CLI once, including when another home supplies the plugins", async () => {
   await withTempHome(async home => {
