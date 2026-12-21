@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { serviceLogs } from "../src/service";
+import { serviceCommand, serviceLogs } from "../src/service";
 import { withTempHome } from "./plugin-fixtures";
 
 const cli = join(import.meta.dir, "../bin/windline.ts");
@@ -9,7 +9,7 @@ const service = join(import.meta.dir, "../src/service.ts");
 
 // Run the real CLI for Linux and exercise the other adapters against local
 // stand-ins for the platform tools. Never register a service in the test user account.
-function fixture(root: string, platform: "linux" | "darwin" | "win32") {
+function fixture(root: string, platform: "linux" | "darwin") {
   const home = join(root, "Windline % with $PATH & spaces");
   mkdirSync(home);
   const calls = join(root, "calls");
@@ -85,26 +85,43 @@ test.skipIf(process.platform === "win32")("launchd installs a per-user agent and
   });
 });
 
-test.skipIf(process.platform === "win32")("Windows creates and controls a sign-in task scoped to the user's SID", async () => {
+test("Windows creates and controls a sign-in task scoped to the user's SID", async () => {
   await withTempHome(async root => {
-    const { home, tool, invoke, calls } = fixture(root, "win32");
-    tool("whoami.exe", 'echo "user,S-1-5-21-123"');
-    tool("schtasks.exe", `case "$1" in
-      /query) cat "$HOME/task" ;;
-      /create) cp "$3" "$HOME/task" ;;
-      /delete) rm "$HOME/task" ;;
-    esac`);
-    invoke("install");
-    const path = join(root, "task");
-    const xml = readFileSync(path, "utf16le");
-    expect(xml).toContain("<LogonTrigger><UserId>S-1-5-21-123</UserId></LogonTrigger>");
-    expect(xml).toContain(`"runtime" "start" "--home" "${home.replace("&", "&amp;")}"`);
-    expect(xml).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
-    for (const action of ["stop", "start", "restart", "uninstall"]) invoke(action);
-    expect(existsSync(path)).toBe(false);
-    expect(calls().match(/\/run \/tn Windline-S-1-5-21-123/g)).toHaveLength(3);
-    expect(calls().match(/\/end \/tn Windline-S-1-5-21-123/g)).toHaveLength(3);
-    expect(calls()).toContain("/delete /tn Windline-S-1-5-21-123 /f");
+    const home = join(root, "Windline % with $PATH & spaces");
+    const calls: string[][] = [];
+    let task: Buffer | undefined;
+    // Intercept both executables in-process so a Windows test can never
+    // register a task with the host's actual Task Scheduler.
+    const tools = spyOn(Bun, "spawnSync").mockImplementation(((args: string[]) => {
+      calls.push(args);
+      const [tool, action] = args;
+      if (tool === "whoami.exe") return { success: true, stdout: Buffer.from("user,S-1-5-21-123") };
+      if (tool !== "schtasks.exe") throw new Error("Unexpected command " + tool);
+      if (action === "/query") return { success: !!task, stdout: task };
+      if (action === "/create") task = readFileSync(args[3]);
+      if (action === "/delete") task = undefined;
+      return { success: true };
+    }) as typeof Bun.spawnSync);
+    try {
+      serviceCommand("install", home, "win32");
+      const xml = task!.toString("utf16le");
+      expect(xml).toContain("<LogonTrigger><UserId>S-1-5-21-123</UserId></LogonTrigger>");
+      expect(xml).toContain(`"runtime" "start" "--home" "${home.replace("&", "&amp;")}"`);
+      expect(xml).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
+      for (const action of ["stop", "start", "restart", "uninstall"] as const) {
+        serviceCommand(action, home, "win32");
+      }
+      expect(task).toBeUndefined();
+      const id = "Windline-S-1-5-21-123";
+      const commands = calls.filter(([tool, action]) =>
+        tool === "schtasks.exe" && action !== "/query" && action !== "/create");
+      expect(commands.map(args => args.slice(1))).toEqual([
+        ["/run", "/tn", id], ["/end", "/tn", id], ["/run", "/tn", id],
+        ["/end", "/tn", id], ["/run", "/tn", id], ["/end", "/tn", id], ["/delete", "/tn", id, "/f"],
+      ]);
+    } finally {
+      tools.mockRestore();
+    }
   });
 });
 

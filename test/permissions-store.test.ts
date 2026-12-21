@@ -451,7 +451,7 @@ test("refuses a signing key for another algorithm", () => {
   expect(() => createTokenManager({ home, store })).toThrow(/Ed25519/);
 });
 
-test.skipIf(process.platform === "win32")("refuses accessible or linked secrets on disk", () => {
+test("refuses linked secrets on disk and checks owner-only modes on Unix", () => {
   const home = createTempHome();
   const store = createStore(home);
   const tokens = createTokenManager({ home, store });
@@ -461,8 +461,10 @@ test.skipIf(process.platform === "win32")("refuses accessible or linked secrets 
     ["root-cli.token", () => tokens.ensureRootCliToken()],
   ] as const) {
     const path = join(home, "data", file);
-    chmodSync(path, 0o644);
-    expect(load).toThrow(/owner-only/);
+    if (process.platform !== "win32") {
+      chmodSync(path, 0o644);
+      expect(load).toThrow(/owner-only/);
+    }
     rmSync(path);
     symlinkSync("missing", path);
     expect(load).toThrow();
