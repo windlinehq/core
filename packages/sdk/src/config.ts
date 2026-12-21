@@ -15,6 +15,10 @@ export function isConfigValidationError(error: unknown): error is ConfigValidati
 /** A complete replacement for each named top-level property. null removes a key. */
 export type ConfigPatch = Readonly<Record<string, ConfigValue>>;
 
+/** Relative to this plugin. Use strings for map keys (including Discord IDs)
+ * and numbers for zero-based array positions. */
+export type ConfigPath = readonly (string | number)[];
+
 export interface ConfigOption {
   readonly value: ConfigValue;
   readonly label: string;
@@ -143,6 +147,14 @@ export interface ConfigHandle {
   explain(key: string): ConfigExplanation;
   /** Current immutable effective slice for this plugin, excluding pending restart edits. */
   get(): ConfigRecord;
+  /** Read a nested value from the same effective snapshot as get(). */
+  getPath(path: ConfigPath): ConfigValue | undefined;
+  /** Persist one editable installation setting as the attached plugin account.
+   * Missing parents are created. ifAbsent preserves an existing binding.
+   * Returns true only if the stored setting changed. */
+  set(path: ConfigPath, value: Exclude<ConfigValue, null>, options?: { ifAbsent?: boolean }): Promise<boolean>;
+  /** Remove a stored setting or splice an array item. Rejects absent paths. */
+  unset(path: ConfigPath): Promise<boolean>;
   onChange(listener: (values: ConfigRecord, previous: ConfigRecord) => MaybePromise<void>): () => void;
   /** Subscribe to value-free notifications, including runtime option and status changes. */
   onInvalidate(listener: (plugin: string) => void): () => void;

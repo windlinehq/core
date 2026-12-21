@@ -16,6 +16,25 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Nested config in 0.7.0
+
+On a Core host with path support, use strings for map keys and numbers for
+array positions. `getPath` reads the same effective values as `get()`.
+
+```ts
+const path = ["guilds", guildId, "channels", channelId, "sessionId"];
+await context.config.set(path, sessionId, { ifAbsent: true });
+const firstSender = context.config.getPath(["allowFrom", 0]);
+```
+
+After startup, `set` and `unset` can persist edits within the plugin's own
+editable settings when its attached service account has
+`config.plugins.<plugin>.write`. Set `live: true` in the field's
+`x-windline` metadata to read the change immediately. `ifAbsent` checks the
+stored path inside Core's write queue and returns false if it exists.
+[Plugin configuration](https://github.com/windlinehq/core/blob/main/docs/CONFIGURATION.md)
+covers permissions, validation, arrays and scope overrides.
+
 ## Plugin loading in 0.6.0
 
 Subscribe to `core:PluginPostLoad` to refresh a catalog once Core finishes

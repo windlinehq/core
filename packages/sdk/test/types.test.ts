@@ -8,6 +8,7 @@ import type {
   AuthScopeProvider,
   BackgroundExecutionContext,
   CallInfo,
+  ConfigPath,
   ConfigPatch,
   ConfigField,
   ContextHandoff,
@@ -241,6 +242,12 @@ test("config extensions describe options and actions without providing a scope",
   const plugin: PluginDefinition = {
     init(context) {
       const initial = context.config.get();
+      const channel: ConfigPath = ["guilds", "100", "channels", "200"];
+      const read = context.config.getPath(channel);
+      const bind = (id: string): Promise<boolean> =>
+        context.config.set([...channel, "sessionId"], id, { ifAbsent: true });
+      const remove = (): Promise<boolean> => context.config.unset(["routes", 0]);
+      void [read, bind, remove];
       const stop = context.config.onChange((next, previous) => {
         if (next.region !== previous.region) context.log("Region changed");
       });
