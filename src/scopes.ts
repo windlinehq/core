@@ -18,6 +18,8 @@ const mapDelete = Map.prototype.delete;
 const mapGet = Map.prototype.get;
 const mapKeys = Map.prototype.keys;
 const mapSet = Map.prototype.set;
+const setAdd = Set.prototype.add;
+const setDelete = Set.prototype.delete;
 const setHas = Set.prototype.has;
 const stringIndexOf = String.prototype.indexOf;
 const stringSlice = String.prototype.slice;
@@ -25,6 +27,7 @@ const NativeMap = Map;
 const NativeSet = Set;
 const NativeString = String;
 const NativeError = Error;
+const NativeRangeError = RangeError;
 const NativeTypeError = TypeError;
 const jsonStringify = JSON.stringify;
 const numberIsFinite = Number.isFinite;
@@ -33,6 +36,9 @@ const promiseResolve = Promise.resolve;
 const promiseThen = Promise.prototype.then;
 const scheduleTimeout = setTimeout;
 const cancelTimeout = clearTimeout;
+
+const defaultDrainTimeoutMs = 10_000;
+const maxDrainTimeoutMs = 25_000;
 
 function scopeName(ref: ScopeRef): string {
   return reflectApply(stringSlice, ref, [0, reflectApply(stringIndexOf, ref, ["@"])]);
@@ -93,6 +99,7 @@ export function readScopeImplementations(provides: ScopeRef[], scopes: unknown):
 
 type Provider = { name: string; implementation: object };
 type ScopeEntry = { providers: Provider[]; consumers: string[] };
+type DrainWaiter = () => void;
 
 export function createScopeRegistry(options?: {
   scopeCallTimeoutMs?: number;
@@ -101,6 +108,43 @@ export function createScopeRegistry(options?: {
 }) {
   const timeoutMs = options?.scopeCallTimeoutMs;
   const entries = new NativeMap<ScopeRef, ScopeEntry>();
+  const drainingProviders = new NativeSet<string>();
+  const activeCalls = new NativeMap<string, number>();
+  const drainWaiters = new NativeSet<DrainWaiter>();
+
+  function providerNames(names: string[]): string[] {
+    if (!arrayIsArray(names)) throw new NativeTypeError("Provider names must be an array.");
+    const unique = new NativeSet<string>();
+    for (const name of names) {
+      if (typeof name !== "string" || name.length === 0) {
+        throw new NativeTypeError("Provider names must be non-empty strings.");
+      }
+      reflectApply(setAdd, unique, [name]);
+    }
+    return arrayFrom(unique);
+  }
+
+  function hasActiveCalls(names: readonly string[]): boolean {
+    for (const name of names) {
+      if ((reflectApply(mapGet, activeCalls, [name]) ?? 0) > 0) return true;
+    }
+    return false;
+  }
+
+  function notifyDrainWaiters(): void {
+    for (const waiter of drainWaiters) waiter();
+  }
+
+  function beginCall(name: string): void {
+    reflectApply(mapSet, activeCalls, [name, (reflectApply(mapGet, activeCalls, [name]) ?? 0) + 1]);
+  }
+
+  function finishCall(name: string): void {
+    const remaining = (reflectApply(mapGet, activeCalls, [name]) ?? 1) - 1;
+    if (remaining > 0) reflectApply(mapSet, activeCalls, [name, remaining]);
+    else reflectApply(mapDelete, activeCalls, [name]);
+    notifyDrainWaiters();
+  }
 
   function entryFor(ref: ScopeRef): ScopeEntry {
     let entry: ScopeEntry | undefined = reflectApply(mapGet, entries, [ref]);
@@ -135,6 +179,9 @@ export function createScopeRegistry(options?: {
   async function dispatch(ref: ScopeRef, caller: string, checkActive: () => void, method: string, args: unknown[], providerName?: string): Promise<unknown> {
     checkActive();
     const { name, implementation } = providerFor(ref, providerName);
+    if (reflectApply(setHas, drainingProviders, [name])) {
+      throw new NativeError(`Provider ${jsonStringify(name)} is draining and does not accept new scope calls.`);
+    }
     const fn = objectGetOwnPropertyDescriptor(implementation, method)?.value;
     if (typeof fn !== "function") {
       throw new NativeError(`Provider ${jsonStringify(name)} for scope "${ref}" has no method ${jsonStringify(method)}.`);
@@ -149,14 +196,27 @@ export function createScopeRegistry(options?: {
     }
     let timer: ReturnType<typeof scheduleTimeout> | undefined;
     let timedOut = false;
+    let invocationReturned = false;
+    beginCall(name);
     try {
       const result: unknown = reflectApply(fn, implementation, callArgs);
-      if (timeoutMs === undefined || timeoutMs <= 0 || !numberIsFinite(timeoutMs)) return await result;
+      invocationReturned = true;
+      if (timeoutMs === undefined || timeoutMs <= 0 || !numberIsFinite(timeoutMs)) {
+        try {
+          return await result;
+        } finally {
+          finishCall(name);
+        }
+      }
 
       const callPromise: Promise<unknown> = reflectApply(promiseResolve, NativePromise, [result]);
       return await new NativePromise<unknown>((resolve, reject) => {
-        // Keep observing the call even if the timer settles the race first.
-        reflectApply(promiseThen, callPromise, [resolve, reject]);
+        // The caller may time out while the provider keeps working. Track the
+        // underlying promise until it settles so drain waits for actual work.
+        reflectApply(promiseThen, callPromise, [
+          (value: unknown) => { finishCall(name); resolve(value); },
+          (error: unknown) => { finishCall(name); reject(error); },
+        ]);
         timer = scheduleTimeout(() => {
           timedOut = true;
           try {
@@ -168,6 +228,7 @@ export function createScopeRegistry(options?: {
         }, timeoutMs);
       });
     } catch (error) {
+      if (!invocationReturned) finishCall(name);
       if (!timedOut) {
         try { options?.onCallFailure?.({ plugin: name, ref, method, error }); } catch { /* Preserve the provider failure. */ }
       }
@@ -175,6 +236,47 @@ export function createScopeRegistry(options?: {
     } finally {
       if (timer !== undefined) cancelTimeout(timer);
     }
+  }
+
+  async function drain(names: string[], requestedTimeoutMs = defaultDrainTimeoutMs): Promise<void> {
+    const selected = providerNames(names);
+    if (typeof requestedTimeoutMs !== "number" || !numberIsFinite(requestedTimeoutMs) ||
+        requestedTimeoutMs < 1 || requestedTimeoutMs > maxDrainTimeoutMs) {
+      throw new NativeRangeError(`Drain timeout must be a finite number from 1 to ${maxDrainTimeoutMs}ms.`);
+    }
+    for (const name of selected) reflectApply(setAdd, drainingProviders, [name]);
+    if (!hasActiveCalls(selected)) return;
+
+    // A timeout reports incomplete work but leaves providers drained until
+    // Core resumes them or unregisters them.
+    await new NativePromise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof scheduleTimeout> | undefined;
+      const cleanup = () => {
+        reflectApply(setDelete, drainWaiters, [waiter]);
+        if (timer !== undefined) cancelTimeout(timer);
+      };
+      const waiter = () => {
+        if (hasActiveCalls(selected)) return;
+        cleanup();
+        resolve();
+      };
+      reflectApply(setAdd, drainWaiters, [waiter]);
+      timer = scheduleTimeout(() => {
+        const pending = selected
+          .map((name) => ({ name, count: reflectApply(mapGet, activeCalls, [name]) ?? 0 }))
+          .filter(({ count }) => count > 0)
+          .map(({ name, count }) => `${jsonStringify(name)} (${count} active ${count === 1 ? "call" : "calls"})`)
+          .join(", ");
+        cleanup();
+        reject(new NativeError(`Timed out draining providers ${selected.map((name) => jsonStringify(name)).join(", ")} after ${requestedTimeoutMs}ms; still active: ${pending || "unknown work"}.`));
+      }, requestedTimeoutMs);
+      waiter();
+    });
+  }
+
+  function resume(names: string[]): void {
+    for (const name of providerNames(names)) reflectApply(setDelete, drainingProviders, [name]);
+    notifyDrainWaiters();
   }
 
   function scope(ref: ScopeRef, caller: string, checkActive: () => void): ScopeHandle {
@@ -256,6 +358,8 @@ export function createScopeRegistry(options?: {
   }
 
   return {
+    drain,
+    resume,
     register(name: string, implementations: Map<ScopeRef, object>, dependencies: Set<ScopeRef>) {
       for (const [ref, implementation] of implementations) {
         reflectApply(arrayPush, entryFor(ref).providers, [{ name, implementation }]);
@@ -263,11 +367,13 @@ export function createScopeRegistry(options?: {
       for (const ref of dependencies) reflectApply(arrayPush, entryFor(ref).consumers, [name]);
     },
     unregister(name: string) {
+      reflectApply(setDelete, drainingProviders, [name]);
       for (const [ref, entry] of entries) {
         entry.providers = reflectApply(arrayFilter, entry.providers, [(provider: Provider) => provider.name !== name]);
         entry.consumers = reflectApply(arrayFilter, entry.consumers, [(consumer: string) => consumer !== name]);
         if (entry.providers.length === 0 && entry.consumers.length === 0) reflectApply(mapDelete, entries, [ref]);
       }
+      notifyDrainWaiters();
     },
     hasProvider(ref: ScopeRef): boolean {
       const entry: ScopeEntry | undefined = reflectApply(mapGet, entries, [ref]);
