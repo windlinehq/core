@@ -39,3 +39,18 @@ test("a broken dependency can be fixed and reloaded in the same runtime", async 
     expect((await importPlugin(entry, true, home)).default).toMatchObject({ value: 2 });
   });
 });
+
+test("a missing export reports how to recover without executing the rejected module", async () => {
+  await withTempHome(async home => {
+    const entry = join(home, "main.ts");
+    const marker = join(home, "executed");
+    await writeFile(entry, 'import { value } from "./helper"; export default { init() {}, value };');
+    await writeFile(join(home, "helper.ts"), `
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(marker)}, "ran");
+      export const other = 1;
+    `);
+    await expect(importPlugin(entry, false, home)).rejects.toThrow(/value.*restart Windline/);
+    expect(await Bun.file(marker).exists()).toBe(false);
+  });
+});

@@ -42,6 +42,11 @@ export async function importPlugin(
     if (root && isInside(root, entryPath) && !isInside(root, import.meta.path)) {
       await clearFailedImports(root).catch(() => {});
     }
+    // Bun can retain a linked but unevaluated dependency outside require.cache.
+    // Forcing it to evaluate just to evict it would run rejected plugin code.
+    if (error instanceof SyntaxError && /Export named .* not found in module/.test(error.message)) {
+      throw new Error(`${error.message} Fix the missing export and restart Windline to clear the module cache.`, { cause: error });
+    }
     throw error;
   }
 }
