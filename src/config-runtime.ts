@@ -476,6 +476,10 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     await acceptConfig(candidate);
   }
 
+  async function refresh(): Promise<void> {
+    await enqueue(reconcileDisk);
+  }
+
   async function detailsFor(plugin: ConfigPlugin, values: ConfigRecord, userId: string): Promise<ConfigDetails> {
     try {
       return normalizeDetails(await plugin.extension?.describe?.({ values, userId }));
@@ -759,6 +763,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
 
   return {
     registerPlugin,
+    refresh,
     startWatching,
     close,
     async validateInitial(name: string, schema: JsonSchema | undefined, extension: ConfigExtension | undefined, values: ConfigRecord) {
