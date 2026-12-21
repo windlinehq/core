@@ -16,6 +16,16 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Plugin commands in 0.5.1
+
+Core can pass a `PluginCliHost` as `invocation.cli` to a plugin's `run` method.
+Use it for help, menus, prompts and terminal output. Keep a plain command path
+for hosts that omit it.
+
+When `context.cliInvocation` is true, the plugin is starting for a CLI command.
+Skip background work such as starting a web server or polling for jobs.
+The running Windline service handles that work.
+
 ## Channel senders in 0.5.0
 
 Use a nested scope handle for a verified sender attached to a non-root Windline
