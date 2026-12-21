@@ -120,7 +120,8 @@ if ($existing) {
     }
   } elseif (Test-Path -LiteralPath $link -PathType Leaf) {
     $firstLine = Get-Content -LiteralPath $link -TotalCount 1
-    if ($firstLine -ne $managedMarker) {
+    # Older fallback launchers used a plain rem, which echoed on startup.
+    if ($firstLine -notin @($managedMarker, "@$managedMarker")) {
       throw "$link already exists and is not managed by Windline. Move it aside and run this script again."
     }
     Remove-Item -LiteralPath $link -Force
@@ -137,14 +138,10 @@ if ($canCreateLink) {
       throw "Could not create the symbolic link, and $link now exists. Inspect it before rerunning this installer."
     }
     # Windows symlink creation may require Developer Mode or an elevated shell.
-    # Keep the CLI usable with a managed command shim when symlinks are unavailable.
-    $escapedEntry = $entry.Replace('%', '%%')
+    # Copy the batch launcher so cmd.exe runs it and Bun only sees windline.ts.
     @(
-      $managedMarker
-      '@echo off'
-      'setlocal'
-      "bun `"$escapedEntry`" %*"
-      'exit /b %ERRORLEVEL%'
+      "@$managedMarker"
+      Get-Content -LiteralPath $entry
     ) | Set-Content -LiteralPath $link -Encoding ASCII
     Write-Warning 'Windows did not allow a symbolic link, so a command shim was installed instead. Enable Developer Mode to use a symlink.'
   }
