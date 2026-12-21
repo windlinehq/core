@@ -52,6 +52,26 @@ load the changes. On Linux, use `windline service logs` for recent entries or
 `windline service logs --watch` to follow them live. See the [CLI guide](docs/CLI.md)
 for service management and stash recovery.
 
+## Change plugins while Windline runs
+
+`windline plugin install` asks the running runtime to start the new plugin.
+You can also use a plugin's name or shortname to turn it off, turn it back on,
+or load source edits from disk.
+
+```sh
+windline plugin disable codex
+windline plugin enable codex
+windline plugin reload codex
+```
+
+Windline remembers which plugins you disable across restarts. Disabling
+the last provider of a required scope also stops the plugins that need it.
+Enabling the provider lets those plugins start again.
+
+Reload picks up edits to the plugin and its local imports. Run it explicitly
+after editing a linked checkout. Restart Windline after changing Core or
+dependencies in `node_modules`.
+
 ## Configure plugins
 
 SDK 0.3.0 uses one `config.toml` for the CLI, plugins, and Settings UI. Run
