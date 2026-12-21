@@ -17,6 +17,7 @@ import { installArgs, installHelp, InstallCancelled, InstallUsageError } from ".
 import { readDisabledPlugins, setPluginDisabled } from "./plugin-state";
 import { formatGitProgress } from "./git-progress";
 import { requestPluginAction, runtimeCommand } from "./runtime";
+import { checkScopeCardinality } from "./scopes";
 import { serviceCommand, serviceLogs } from "./service";
 import { validateJsonSchema } from "./schema";
 import { withProgress } from "./spinner";
@@ -129,6 +130,18 @@ async function resolveInstalledPlugin(home: string, identifier: string): Promise
   }
   if (!matches.length) throw new Error(`Unknown installed plugin ${JSON.stringify(identifier)}.`);
   return matches[0]!;
+}
+
+async function checkOfflineEnable(home: string, name: string) {
+  const disabled = await readDisabledPlugins(home);
+  const manifests = [(await readPluginManifest(home, name)).manifest];
+  for (const folder of await listPluginFolders(home)) {
+    if (folder === name || disabled.has(folder)) continue;
+    // Startup rejects an invalid manifest individually before checking for conflicts.
+    const plugin = await readPluginManifest(home, folder).catch(() => undefined);
+    if (plugin) manifests.push(plugin.manifest);
+  }
+  checkScopeCardinality(manifests);
 }
 
 function quotePluginArgument(name: string): string {
@@ -330,6 +343,7 @@ export async function runCli(
       if (action === "reload") {
         throw new Error(`Windline runtime is stopped. Start it with "windline runtime" before reloading plugin ${JSON.stringify(pluginName)}.`);
       }
+      if (action === "enable") await checkOfflineEnable(home, pluginName);
       await setPluginDisabled(home, pluginName, action === "disable");
       io.out(ui.pc.green(`Plugin ${JSON.stringify(pluginName)} ${action}d. Windline runtime is stopped; the change applies on next start.`));
       return 0;

@@ -660,6 +660,28 @@ test("plugin hotplug actions prefer exact canonical names and reject ambiguous s
   });
 });
 
+test("offline enable cannot leave the next startup with two single-scope providers", async () => {
+  await withTempHome(async home => {
+    await ensureHome(home);
+    for (const name of ["primary", "replacement"]) {
+      await writePlugin(home, name, { provides: ["agent@1"] },
+        'export default { init() {}, scopes: { "agent@1": {} } };');
+    }
+    expect((await invokeCli(["plugin", "disable", "replacement"], { home })).code).toBe(0);
+    const result = await invokeCli(["plugin", "enable", "replacement"], { home });
+    expect(result.code).toBe(1);
+    expect(result.err[0]).toContain('Scope "agent" allows one provider');
+    const core = await startCore({ home });
+    try {
+      expect(core.providers("agent@1")).toEqual(["primary"]);
+    } finally {
+      await core.stop();
+    }
+    expect((await invokeCli(["plugin", "disable", "primary"], { home })).code).toBe(0);
+    expect((await invokeCli(["plugin", "enable", "replacement"], { home })).code).toBe(0);
+  });
+});
+
 test("plugin hotplug actions signal the running runtime", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
