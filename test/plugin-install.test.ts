@@ -9,6 +9,7 @@ import { runCli } from "../src/cli";
 import * as homeDirs from "../src/home";
 import * as runtime from "../src/runtime";
 import { parsePluginSource } from "../src/plugin-install";
+import { setPluginDisabled } from "../src/plugin-state";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 function git(cwd: string, ...args: string[]) {
@@ -89,6 +90,24 @@ test("loads a newly installed plugin in a running runtime", async () => {
         code: 0, out: ['Installed and loaded plugin "installed".'], err: [],
       });
       expect(action).toHaveBeenCalledWith(home, "load", "installed");
+    } finally {
+      action.mockRestore();
+    }
+  });
+});
+
+test("a provider conflict points to enable because reload would keep the plugin disabled", async () => {
+  await withInstallHome(async (home, repo) => {
+    commitFixture(repo);
+    const action = spyOn(runtime, "requestPluginAction").mockImplementation(async () => {
+      await setPluginDisabled(home, "installed", true);
+      throw new Error("Scope allows one provider.");
+    });
+    try {
+      const result = await cli(home, "plugin", "install", repo);
+      expect(result.code).toBe(1);
+      expect(result.err[0]).toContain("windline plugin enable installed");
+      expect(result.err[0]).not.toContain("plugin reload");
     } finally {
       action.mockRestore();
     }

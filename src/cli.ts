@@ -390,9 +390,12 @@ export async function runCli(
         }
       } catch (error) {
         io.out(ui.color ? ui.pc.green(line) : line);
+        const disabled = await readDisabledPlugins(home).then(names => names.has(name), () => false);
+        const recovery = disabled
+          ? `The plugin is disabled. Resolve the conflict, then run "windline plugin enable ${quotePluginArgument(name)}".`
+          : `Retry with "windline plugin reload ${quotePluginArgument(name)}" or "windline runtime restart".`;
         const message = terminalLine(
-          `Plugin ${JSON.stringify(name)} was installed, but runtime activation failed: ${errorMessage(error)} ` +
-          `Retry with "windline plugin reload ${quotePluginArgument(name)}" or "windline runtime restart".`,
+          `Plugin ${JSON.stringify(name)} was installed, but runtime activation failed: ${errorMessage(error)} ${recovery}`,
         );
         io.err(ui.color ? ui.pc.red(message) : message);
         return 1;

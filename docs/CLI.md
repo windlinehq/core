@@ -286,7 +286,9 @@ stopped, enable and disable save the requested state for its next start;
 reload reports that the runtime must be started. A plugin installed while the
 runtime is running is loaded automatically. If that load fails, the install
 still completes and the CLI reports that you can retry with `plugin reload`
-or restart the runtime.
+or restart the runtime. If the new plugin conflicts with a running provider
+of a single-provider scope, Windline leaves the new plugin disabled. Disable
+the old provider before enabling the replacement.
 
 `config set` and `config unset` take bare TOML keys (ASCII letters, digits,
 underscores, and hyphens). A plugin's top-level table header can use bare or
