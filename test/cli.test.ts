@@ -328,7 +328,8 @@ test("treats plugin arguments as names and safely prints unusual folder names", 
   await withCliHome(async (home) => {
     await writePlugin(home, "constructor", { config: schema });
     await writePlugin(home, "__proto__", { config: schema });
-    await writePlugin(home, "odd\nname", { config: schema });
+    const unusual = process.platform === "win32" ? "odd\u202ename" : "odd\nname";
+    await writePlugin(home, unusual, { config: schema });
 
     for (const name of ["..", "slash/name"]) {
       expect(await runReadOnly(["schema", name], home)).toEqual({
@@ -344,16 +345,16 @@ test("treats plugin arguments as names and safely prints unusual folder names", 
 
     const listed = await runReadOnly(["plugin", "list"], home);
     expect(listed.code).toBe(0);
-    expect(listed.out).toContain('"odd\\nname" ok');
+    expect(listed.out).toContain(process.platform === "win32" ? '"odd\\u{202e}name" ok' : '"odd\\nname" ok');
     expect(listed.out.every((line) => !/[\r\n\t]/.test(line))).toBe(true);
 
     const schemas = await runReadOnly(["schema"], home);
     expect(schemas.code).toBe(0);
     const parsed = JSON.parse(schemas.out[0]);
-    expect(Object.keys(parsed)).toEqual(["__proto__", "constructor", "odd\nname", "ready"]);
+    expect(Object.keys(parsed)).toEqual(["__proto__", "constructor", unusual, "ready"]);
     expect(Object.getOwnPropertyDescriptor(parsed, "__proto__")?.value).toEqual(schema);
     expect(parsed.constructor).toEqual(schema);
-    expect(parsed["odd\nname"]).toEqual(schema);
+    expect(parsed[unusual]).toEqual(schema);
     expect(parsed.ready).toEqual(schema);
   });
 });

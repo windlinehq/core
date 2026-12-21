@@ -17,6 +17,7 @@ test("patches several fields in one rename and preserves untouched bytes, mode a
     const suffix = '\r\n# another plugin\r\n[other]\r\nnotes = """\r\n[demo]\r\nlimit = 42\r\n"""';
     writeFileSync(path, prefix + '1 # keep\r\nold = 1\r\nlist = [\r\n  2, # old item\r\n] # list\r\n' + suffix);
     chmodSync(path, 0o640);
+    const mode = statSync(path).mode;
     const rename = spyOn(fs, "renameSync");
     try {
       patchConfig(path, "demo", slice(path), { limit: 10, old: null, list: ["#]", "two"], new: true });
@@ -25,7 +26,7 @@ test("patches several fields in one rename and preserves untouched bytes, mode a
       rename.mockRestore();
     }
     expect(readFileSync(path, "utf8")).toBe(prefix + '10 # keep\r\nlist = ["#]", "two"] # list\r\nnew = true\r\n' + suffix);
-    expect(statSync(path).mode & 0o777).toBe(0o640);
+    expect(statSync(path).mode).toBe(mode);
   });
 });
 
