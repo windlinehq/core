@@ -10,6 +10,19 @@ function slice(path: string, plugin = "demo") {
   return configSlice(parseConfig(readFileSync(path)), plugin);
 }
 
+test("removing the last dotted field keeps an empty table for later rebinding", async () => {
+  await withTempHome(async home => {
+    const path = join(home, "config.toml");
+    const key = "dms.123.sessionId";
+    writeFileSync(path, '[demo]\ndms.123.sessionId = "first" # channel\ndms.456.sessionId = "other"\n');
+    editConfig(path, "demo", key);
+    expect(slice(path)).toEqual({ dms: { "123": {}, "456": { sessionId: "other" } } });
+    expect(readFileSync(path, "utf8")).toContain("# channel");
+    editConfig(path, "demo", key, '"next"');
+    expect(slice(path)).toEqual({ dms: { "123": { sessionId: "next" }, "456": { sessionId: "other" } } });
+  });
+});
+
 test("nested edits preserve TOML dates in the plugin and inside rewritten arrays", async () => {
   await withTempHome(async home => {
     const path = join(home, "config.toml");

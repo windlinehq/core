@@ -327,8 +327,17 @@ function patchNestedAssignment(
         /^[\[{]/.test(code.slice(valueStart).trimStart())) inlineAncestor = true;
     if (full.length !== target.length || full.some((part, index) => String(part) !== String(target[index]))) continue;
     const replacement = readConfigPath(desired, parts);
-    if (replacement === undefined) return text.slice(0, start) + text.slice(next);
     const valueEnd = start + code.replace(/[ \t]+$/, "").length;
+    if (replacement === undefined) {
+      // A dotted assignment may be the only declaration of its parent.
+      // Keep that empty map just as we would keep a standalone table header.
+      const remaining = readConfigPath(desired, parts.slice(0, -1));
+      if (names.length > 1 && remaining && typeof remaining === "object" && !Object.keys(remaining).length) {
+        const key = names.slice(0, -1).map(tomlKey).join(".");
+        return text.slice(0, start) + code.match(/^[ \t]*/)![0] + key + " = {}" + text.slice(valueEnd);
+      }
+      return text.slice(0, start) + text.slice(next);
+    }
     return text.slice(0, start + valueStart) + inlineValue(replacement) + text.slice(valueEnd);
   }
 
