@@ -110,6 +110,7 @@ test("scope permission node helpers produce valid nodes", () => {
     agentPermissions.messagesSearch,
     agentPermissions.sessionRead("sess_123-abc"),
     agentPermissions.sessionWrite("sess_123-abc"),
+    agentPermissions.sessionTransfer("sess_123-abc"),
     agentPermissions.sessionAll("sess_123-abc"),
 
     contextPermissions.all,
@@ -159,6 +160,8 @@ test("scope permission node helpers produce valid nodes", () => {
   }
 
   expect(agentPermissions.sessionWrite("sess_1")).toBe("agent.sessions.sess_1.write");
+  expect(agentPermissions.sessionTransfer("sess_1")).toBe("agent.sessions.sess_1.transfer");
+  expect(() => agentPermissions.sessionTransfer("*")).toThrow(/Invalid sessionId/);
   expect(() => agentPermissions.sessionRead("bad.session")).toThrow(/Invalid sessionId/);
   expect(inferencePermissions.providerRun("windline-codex")).toBe("inference.providers.windline-codex.run");
   expect(inferencePermissions.providerRun("a.b_c")).toBe("inference.providers.a_2Eb_5Fc.run");

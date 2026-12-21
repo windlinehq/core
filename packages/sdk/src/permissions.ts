@@ -182,6 +182,9 @@ export const agentPermissions = Object.freeze({
   sessionWrite(sessionId: string): string {
     return `agent.sessions.${assertValidSegment(sessionId, "sessionId")}.write`;
   },
+  sessionTransfer(sessionId: string): string {
+    return `agent.sessions.${assertValidSegment(sessionId, "sessionId")}.transfer`;
+  },
   sessionAll(sessionId: string): string {
     return `agent.sessions.${assertValidSegment(sessionId, "sessionId")}.*`;
   },

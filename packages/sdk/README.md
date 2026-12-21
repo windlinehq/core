@@ -16,6 +16,15 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Session ownership in 0.7.1
+
+Agent providers can implement `transferSession(sessionId, newOwnerUserId, { delegation })`.
+The method is optional so clients can still use older providers. Windline Agent
+requires a root delegation covering `agentPermissions.sessionTransfer(sessionId)` and an existing
+non-root recipient. It keeps the session ID, attachments and historical authorship.
+See [session transfers](https://github.com/windlinehq/agent#transfer-session-ownership)
+for approval settings and channel bindings.
+
 ## Nested config in 0.7.0
 
 On a Core host with path support, use strings for map keys and numbers for
