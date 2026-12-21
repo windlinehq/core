@@ -76,6 +76,27 @@ export interface PluginLifecycleEvent {
   readonly reason: string;
 }
 
+export interface PluginLoadEvent {
+  readonly plugin: string;
+  readonly scopes: readonly ScopeRef[];
+}
+
+export interface PluginPostLoadEvent {
+  readonly plugins: readonly string[];
+  readonly failed: readonly string[];
+}
+
+export interface CoreEventPayloadMap {
+  readonly PluginKIA: PluginLifecycleEvent;
+  readonly PluginMIA: PluginLifecycleEvent;
+  readonly PluginUnloaded: PluginLifecycleEvent;
+  readonly PluginPreLoad: PluginLoadEvent;
+  readonly PluginLoaded: PluginLoadEvent;
+  readonly PluginPostLoad: PluginPostLoadEvent;
+}
+
+export type CoreEventName = keyof CoreEventPayloadMap;
+
 export interface AdminActor {
   readonly token?: string;
   readonly delegation?: string;

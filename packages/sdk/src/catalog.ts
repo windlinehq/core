@@ -28,6 +28,15 @@ export const CORE_LIFECYCLE_EVENTS = Object.freeze({
 
 export type CoreLifecycleEventKey = (typeof CORE_LIFECYCLE_EVENTS)[keyof typeof CORE_LIFECYCLE_EVENTS];
 
+export const CORE_PLUGIN_LOAD_EVENTS = Object.freeze({
+  PluginPreLoad: "core:PluginPreLoad",
+  PluginLoaded: "core:PluginLoaded",
+  PluginPostLoad: "core:PluginPostLoad",
+} as const);
+
+export type CorePluginLoadEventKey = (typeof CORE_PLUGIN_LOAD_EVENTS)[keyof typeof CORE_PLUGIN_LOAD_EVENTS];
+export type CoreEventKey = CoreLifecycleEventKey | CorePluginLoadEventKey;
+
 export const scopes: readonly Readonly<ScopeMetadata>[] = Object.freeze([
   Object.freeze({ name: "agent", version: 1, cardinality: "single" as const }),
   Object.freeze({ name: "context", version: 1, cardinality: "single" as const }),

@@ -28,7 +28,8 @@ Each manifest is a JSON object with these fields.
   and hyphens. Versions are positive decimal integers without leading zeros.
   A plugin cannot require or want a scope and version it provides itself.
 - `hooks` lists keys like `example@1:ExampleEvent`, or one of the built-in core
-  lifecycle event keys (`core:PluginKIA`, `core:PluginMIA`, `core:PluginUnloaded`).
+  event keys (`core:PluginKIA`, `core:PluginMIA`, `core:PluginUnloaded`,
+  `core:PluginPreLoad`, `core:PluginLoaded`, `core:PluginPostLoad`).
   For scope hooks, the first colon separates a valid scope ref from a non-empty
   event name.
 - `permissions` lists non-empty strings. Core stores them as declared and does
@@ -311,6 +312,16 @@ Core emits three built-in lifecycle events with payload
 scope it provided, and `"minor"` otherwise. Plugins hook these events by
 listing the hook keys in `manifest.hooks` and implementing `end` or `check`
 handlers in `PluginDefinition.hooks`.
+
+Core also emits plugin load events during startup and hot-load batches. Before
+each entry import and `init`, `core:PluginPreLoad` carries
+`{ plugin, scopes }` to observers that are active at that time. After a plugin
+has initialized and its scopes and hooks are registered, `core:PluginLoaded`
+carries the same fields to active observers, including the newly loaded plugin
+itself. Once each batch finishes, `core:PluginPostLoad` is sent once to active
+observers with `{ plugins, failed }`, listing the successful and failed plugin
+names in that batch. `plugins` and `failed` are empty arrays when a batch has
+no successes or failures, respectively.
 
 `await core.stop()` stops new emits and scope calls, unloads started plugins in
 reverse start order, emits `core:PluginUnloaded` to snapshotted listeners, and

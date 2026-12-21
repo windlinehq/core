@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
-import type { IconData, PluginManifest, ScopeRef } from "@windline/sdk";
+import { CORE_PLUGIN_LOAD_EVENTS, type IconData, type PluginManifest, type ScopeRef } from "@windline/sdk";
 import { pluginDataDir } from "./home";
 
 const iconTypes = new Map<string, IconData["mimeType"]>([
@@ -18,6 +18,7 @@ export const CORE_LIFECYCLE_HOOKS: ReadonlySet<string> = new Set([
   "core:PluginKIA",
   "core:PluginMIA",
   "core:PluginUnloaded",
+  ...Object.values(CORE_PLUGIN_LOAD_EVENTS),
 ]);
 
 export function isInside(directory: string, path: string): boolean {

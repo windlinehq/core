@@ -1,10 +1,64 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { EventEnvelope, PluginContext } from "@windline/sdk";
+import type { EventEnvelope, PluginContext, ScopeRef } from "@windline/sdk";
+import { createEventBus, readEventHooks } from "../src/events";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 const hookKey = "agent@1:ToolRun";
+
+test("dispatches load events to active subscribers with immutable payload snapshots", async () => {
+  const bus = createEventBus();
+  const keys = ["core:PluginPreLoad", "core:PluginLoaded", "core:PluginPostLoad"];
+  const received: EventEnvelope[] = [];
+  const subscriber = bus.bindEmitter("plugin:observer", [], () => {});
+  subscriber.start(readEventHooks(keys, {
+    hooks: {
+      "core:PluginPreLoad": { check(envelope: EventEnvelope) { received.push(envelope); } },
+      "core:PluginLoaded": { check(envelope: EventEnvelope) { received.push(envelope); } },
+      "core:PluginPostLoad": { check(envelope: EventEnvelope) { received.push(envelope); } },
+    },
+  }));
+
+  const preload: { plugin: string; scopes: ScopeRef[] } = { plugin: "example", scopes: ["agent@1"] };
+  await bus.emitCore("PluginPreLoad", preload);
+  await bus.emitCore("PluginLoaded", { plugin: "example", scopes: ["agent@1"] as ScopeRef[] });
+  await bus.emitCore("PluginPostLoad", { plugins: ["example"], failed: ["bad-example"] });
+
+  expect(received.map(({ event }) => event)).toEqual(["PluginPreLoad", "PluginLoaded", "PluginPostLoad"]);
+  const preloadedData = received[0].data as { plugin: string; scopes: readonly string[] };
+  const postLoadData = received[2].data as { plugins: readonly string[]; failed: readonly string[] };
+  expect(preloadedData).toEqual({ plugin: "example", scopes: ["agent@1"] });
+  expect(postLoadData).toEqual({ plugins: ["example"], failed: ["bad-example"] });
+  expect(received[0].data).not.toBe(preload);
+  expect(preloadedData.scopes).not.toBe(preload.scopes);
+  for (const envelope of received) {
+    expect(Object.isFrozen(envelope)).toBe(true);
+    expect(Object.isFrozen(envelope.data)).toBe(true);
+  }
+  expect(Object.isFrozen(preloadedData.scopes)).toBe(true);
+  expect(Object.isFrozen(postLoadData.plugins)).toBe(true);
+  expect(Reflect.set(received[0].data as object, "plugin", "changed")).toBe(false);
+  preload.scopes.push("tools@1");
+  expect(preloadedData.scopes).toEqual(["agent@1"]);
+
+  subscriber.unregister(keys);
+  await bus.emitCore("PluginPostLoad", { plugins: [], failed: [] });
+  expect(received).toHaveLength(3);
+});
+
+test("validates load event payloads before dispatch", async () => {
+  const bus = createEventBus();
+  await expect(bus.emitCore("PluginPreLoad", { plugin: "", scopes: [] })).rejects.toThrow(
+    'Core event "PluginPreLoad" payload must contain a plugin name and scopes array.',
+  );
+  await expect(bus.emitCore("PluginLoaded", { plugin: "example", scopes: [1] as never })).rejects.toThrow(
+    'Core event "PluginLoaded" payload must contain a plugin name and scopes array.',
+  );
+  await expect(bus.emitCore("PluginPostLoad", { plugins: ["example"], failed: "bad-example" as never })).rejects.toThrow(
+    'Core event "PluginPostLoad" payload must contain plugins and failed string arrays.',
+  );
+});
 
 function loadPlugin(directory: string) {
   return import(pathToFileURL(join(directory, "main.ts")).href);

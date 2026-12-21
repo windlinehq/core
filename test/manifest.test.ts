@@ -14,7 +14,13 @@ test("reads a manifest with a nested entry and every optional field", async () =
       provides: ["example@2", "search-2@1"],
       require: ["example@1"],
       want: ["extra@1"],
-      hooks: ["example@2:ExampleEvent", "search-2@1:Example:Event"],
+      hooks: [
+        "example@2:ExampleEvent",
+        "search-2@1:Example:Event",
+        "core:PluginPreLoad",
+        "core:PluginLoaded",
+        "core:PluginPostLoad",
+      ],
       permissions: ["example.items.read"],
       config: { properties: { mode: { enum: ["basic", null] } } },
     } satisfies PluginManifest;

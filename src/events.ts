@@ -1,6 +1,6 @@
 import type {
-  EmitOptions, EmitResult, EventCancel, EventEnd, EventEnvelope, EventHookError, EventHooks, JsonSchema,
-  PluginContext, PluginLifecycleEvent, ScopeRef,
+  CoreEventName as SdkCoreEventName, CoreEventPayloadMap, EmitOptions, EmitResult, EventCancel, EventEnd,
+  EventEnvelope, EventHookError, EventHooks, JsonSchema, PluginContext, ScopeRef,
 } from "@windline/sdk";
 import {
   cloneAndFreeze,
@@ -100,6 +100,7 @@ export interface EventBusOptions {
 }
 
 export type CoreLifecycleEventName = "PluginKIA" | "PluginMIA" | "PluginUnloaded";
+export type CoreEventName = SdkCoreEventName;
 
 function ownValue(value: object, key: PropertyKey): unknown {
   const property = objectGetOwnPropertyDescriptor(value, key);
@@ -623,12 +624,41 @@ export function createEventBus(options?: EventBusOptions) {
     return copy;
   }
 
-  async function emitCore(
-    event: CoreLifecycleEventName,
-    data: PluginLifecycleEvent,
+  function validateCoreEventData(event: CoreEventName, data: CoreEventPayloadMap[CoreEventName]): void {
+    if (event !== "PluginPreLoad" && event !== "PluginLoaded" && event !== "PluginPostLoad") return;
+    if (!isObject(data)) throw new NativeTypeError(`Core event ${jsonStringify(event)} payload must be an object.`);
+
+    function isStringList(value: unknown): boolean {
+      if (!arrayIsArray(value)) return false;
+      for (let i = 0; i < value.length; i++) {
+        if (typeof ownValue(value, `${i}`) !== "string") return false;
+      }
+      return true;
+    }
+
+    if (event === "PluginPreLoad" || event === "PluginLoaded") {
+      const plugin = ownValue(data, "plugin");
+      const scopes = ownValue(data, "scopes");
+      if (typeof plugin !== "string" || plugin.length === 0 || !isStringList(scopes)) {
+        throw new NativeTypeError(`Core event ${jsonStringify(event)} payload must contain a plugin name and scopes array.`);
+      }
+      return;
+    }
+
+    const plugins = ownValue(data, "plugins");
+    const failed = ownValue(data, "failed");
+    if (!isStringList(plugins) || !isStringList(failed)) {
+      throw new NativeTypeError('Core event "PluginPostLoad" payload must contain plugins and failed string arrays.');
+    }
+  }
+
+  async function emitCore<EventName extends CoreEventName>(
+    event: EventName,
+    data: CoreEventPayloadMap[EventName],
     options?: { hooks?: readonly RegisteredHook[]; excludePrincipal?: string },
   ): Promise<EmitResult<undefined>> {
-    const envelope: EventEnvelope<PluginLifecycleEvent, "core"> = objectFreeze({
+    validateCoreEventData(event, data as CoreEventPayloadMap[CoreEventName]);
+    const envelope: EventEnvelope<CoreEventPayloadMap[EventName], "core"> = objectFreeze({
       __proto__: null,
       scope: "core" as const,
       event,

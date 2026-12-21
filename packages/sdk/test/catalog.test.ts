@@ -7,6 +7,7 @@ import {
   CONTEXT_EDITABLE_FIELDS,
   CONTEXT_EVENTS,
   CORE_LIFECYCLE_EVENTS,
+  CORE_PLUGIN_LOAD_EVENTS,
   DEFAULT_INSTRUCTION_GLOBS,
   DEFAULT_TRANSFORM_RULE_PRIORITY,
   DELIVERY_MODES,
@@ -41,9 +42,10 @@ test("scope catalog contains all six scopes with expected cardinalities and immu
   expect(multiple).toEqual(["auth@1", "inference@1", "tools@1", "secret@1"]);
 });
 
-test("SCOPE_REFS and CORE_LIFECYCLE_EVENTS are frozen and match catalog entries", () => {
+test("scope and core event catalogs are frozen and contain stable keys", () => {
   expect(Object.isFrozen(SCOPE_REFS)).toBe(true);
   expect(Object.isFrozen(CORE_LIFECYCLE_EVENTS)).toBe(true);
+  expect(Object.isFrozen(CORE_PLUGIN_LOAD_EVENTS)).toBe(true);
 
   const catalogRefs = scopes.map((s) => `${s.name}@${s.version}`).sort();
   expect([...Object.values(SCOPE_REFS)].map(String).sort()).toEqual(catalogRefs);
@@ -51,6 +53,11 @@ test("SCOPE_REFS and CORE_LIFECYCLE_EVENTS are frozen and match catalog entries"
     PluginKIA: "core:PluginKIA",
     PluginMIA: "core:PluginMIA",
     PluginUnloaded: "core:PluginUnloaded",
+  });
+  expect(CORE_PLUGIN_LOAD_EVENTS).toEqual({
+    PluginPreLoad: "core:PluginPreLoad",
+    PluginLoaded: "core:PluginLoaded",
+    PluginPostLoad: "core:PluginPostLoad",
   });
 });
 

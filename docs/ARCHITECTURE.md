@@ -64,7 +64,7 @@ flowchart TB
 - Matches scopes using SDK cardinality metadata, supporting both single-provider and named multi-provider addressing.
 - Stamps the caller principal (`plugin:<name>` and nested `.as(...)` suffixes) on every scope call and event.
 - Carries events through the pre-hook pipeline (`edit` then `check`, with structural diff/merge, conflict rejection, JSON Schema 2020-12 validation, deep freeze, and configurable check timeout), followed by `run` and `end`.
-- Runs the plugin lifecycle and emits built-in `core:PluginKIA`, `core:PluginMIA`, and `core:PluginUnloaded` events carrying `"fatal"` or `"minor"` severity.
+- Runs the plugin lifecycle and emits `core:PluginPreLoad`, `core:PluginLoaded`, and `core:PluginPostLoad` during startup and hot-load batches, alongside `core:PluginKIA`, `core:PluginMIA`, and `core:PluginUnloaded` for crash, responsiveness, and unload events.
 - Owns users, groups, principal attachments, auth attachments, allow/deny permission lists, hashed login tokens, and Ed25519 signed delegations in a SQLite database inside the Windline data directory.
 - Hands plugins shared utilities: isolated configuration slices and a bound logger.
 
@@ -91,6 +91,16 @@ Core emits three built-in lifecycle events with payload `{ plugin, scopes, sever
 - `core:PluginUnloaded` on clean unload (`core.unload` or `core.stop`).
 
 `severity` is `"fatal"` when the plugin was the only active provider of any scope it provided, and `"minor"` otherwise.
+
+Startup and hot-load batches use three additional events. `core:PluginPreLoad`
+carries `{ plugin, scopes }` before each plugin entry is imported and initialized
+to observers active at that time. `core:PluginLoaded` carries the same payload
+after the plugin initializes and registers its scopes and hooks, including to
+the newly loaded plugin when it subscribes to that event. `core:PluginPostLoad`
+fires once after each batch with `{ plugins, failed }` so active observers can
+see successful and failed plugin names together. Plugins subscribe to these
+events through `manifest.hooks` and implement `check` or `end` handlers in
+`PluginDefinition.hooks`.
 
 ### Config
 
