@@ -1,13 +1,11 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { writeTestTool } from "./tool-fixtures";
 
-// Exercise actual subprocesses, pipes and cancellation. Windows needs a native
-// executable on PATH, while Unix can run the same script via a shebang.
 export async function writeFakeGit(bin: string, script: string) {
   const git = Bun.which("git");
   if (!git) throw new Error("Git is required for the clone tests.");
-  const source = join(bin, "git.mjs");
-  await writeFile(source, `
+  await writeTestTool(bin, "git", `
     import { writeFileSync } from "node:fs";
     const bun = ${JSON.stringify(process.execPath)};
     const marker = name => ${JSON.stringify(bin)} + "/" + name;
@@ -18,12 +16,6 @@ export async function writeFakeGit(bin: string, script: string) {
     });
     process.exit(result.exitCode);
   `);
-  if (process.platform === "win32") {
-    await Bun.build({ entrypoints: [source], compile: { outfile: join(bin, "git.exe") } });
-  } else {
-    const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
-    await writeFile(join(bin, "git"), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(source)} "$@"\n`, { mode: 0o755 });
-  }
 }
 
 export async function withFakeGit(root: string, script: string, run: (bin: string) => Promise<void>) {
