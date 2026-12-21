@@ -480,53 +480,39 @@ export async function startCore(options: StartCoreOptions = {}) {
     return result;
   }
 
-  async function registeredCandidates(
-    requestedName: string,
-    replace?: RegisteredPlugin,
-  ): Promise<{ candidates: RegisteredPlugin[]; failed: string[] }> {
-    const manifests = new Map<string, ValidatedPlugin>();
+  async function registeredCandidates(target: RegisteredPlugin) {
+    const candidates = [target];
     const failed: string[] = [];
-    const foldersNow = await listPluginFolders(home);
-    for (const folder of foldersNow) {
+    // Only the requested plugin and consumers unblocked by this batch may
+    // start. Searching disk for missing providers could revive a crashed
+    // or explicitly unloaded plugin during an unrelated install.
+    const available = new Set(target.manifest.provides);
+    if (!available.size || !retryNames.size) return { candidates, failed };
+    const waiting: ValidatedPlugin[] = [];
+    for (const folder of await listPluginFolders(home)) {
+      if (!retryNames.has(folder) || folder === target.manifest.name || disabled.has(folder) || started.has(folder)) continue;
       try {
-        manifests.set(folder, await readPluginManifest(home, folder));
+        waiting.push(await readPluginManifest(home, folder));
       } catch (error) {
-        if (folder === requestedName || retryNames.has(folder)) {
-          failed.push(folder);
-          reject(folder, errorMessage(error));
-        }
+        failed.push(folder);
+        reject(folder, errorMessage(error));
       }
     }
-    if (replace) manifests.set(replace.manifest.name, replace);
-    const selected = new Set<string>();
-    const queue = [requestedName, ...retryNames];
-    while (queue.length > 0) {
-      const name = queue.shift()!;
-      if (selected.has(name) || disabled.has(name) || started.has(name)) continue;
-      const checked = manifests.get(name);
-      if (!checked) continue;
-      selected.add(name);
-      for (const ref of checked.manifest.require) {
-        if (registry.hasProvider(ref)) continue;
-        const provider = [...manifests.values()].find(({ manifest }) =>
-          !disabled.has(manifest.name) && !started.has(manifest.name) && manifest.provides.includes(ref));
-        if (provider) queue.push(provider.manifest.name);
-      }
-    }
-    const candidates: RegisteredPlugin[] = [];
-    for (const name of foldersNow) {
-      if (!selected.has(name)) continue;
+    while (waiting.length) {
+      const next = waiting.findIndex(({ manifest }) =>
+        manifest.require.some(ref => available.has(ref)) &&
+        manifest.require.every(ref => available.has(ref) || registry.hasProvider(ref)));
+      if (next === -1) break;
+      const [plugin] = waiting.splice(next, 1);
+      const { name, provides } = plugin.manifest;
       try {
-        const checked = manifests.get(name)!;
-        const dataDir = await ensurePluginDataDir(home, checked.manifest.name);
-        candidates.push({ ...checked, dataDir });
+        const dataDir = await ensurePluginDataDir(home, name);
+        candidates.push({ ...plugin, dataDir });
+        for (const ref of provides) available.add(ref);
       } catch (error) {
         failed.push(name);
         reject(name, `Cannot create the data directory. ${errorMessage(error)}`);
       }
-    }
-    if (replace && selected.has(replace.manifest.name) && !candidates.some(({ manifest }) => manifest.name === replace.manifest.name)) {
-      candidates.push(replace);
     }
     return { candidates, failed };
   }
@@ -699,7 +685,7 @@ export async function startCore(options: StartCoreOptions = {}) {
   async function loadInstalled(name: string, target: RegisteredPlugin): Promise<void> {
     await configRuntime.refresh();
     const configSnapshot = await readConfig(home);
-    const { candidates, failed } = await registeredCandidates(name, target);
+    const { candidates, failed } = await registeredCandidates(target);
     await loadBatch(candidates, failed, configSnapshot, true);
     if (!started.has(name)) throw lifecycleFailure(name);
   }

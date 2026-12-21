@@ -8,6 +8,22 @@ function loadPlugin(directory: string) {
   return import(pathToFileURL(join(directory, "main.ts")).href);
 }
 
+test.each(["crash", "unload"] as const)("an unrelated install leaves a provider stopped after %s", async action => {
+  await withTempHome(async (home, start) => {
+    await writePlugin(home, "provider", { provides: ["sample@1"] },
+      'export default { init() {}, scopes: { "sample@1": {} } };');
+    await writePlugin(home, "consumer", { require: ["sample@1"] });
+    const core = await start({ log() {} });
+    await core[action]("provider", "Stopped for maintenance.");
+    await writePlugin(home, "other");
+    await core.load("other");
+    expect(core.plugins.map(p => p.manifest.name)).toEqual(["other"]);
+    await core.load("provider");
+    expect(core.providers("sample@1")).toEqual(["provider"]);
+    expect(core.consumers("sample@1")).toEqual(["consumer"]);
+  });
+});
+
 test("stop awaits unloads in reverse start order and reports an unload rejection", async () => {
   await withTempHome(async (home) => {
     for (const name of ["a-dependent", "b-independent", "z-provider"]) {
