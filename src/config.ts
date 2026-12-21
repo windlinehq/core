@@ -91,6 +91,14 @@ function assertConfigDepth(config: object): void {
   }
 }
 
+export function configTimeLiteral(value: object): string | undefined {
+  const prototype = objectGetPrototypeOf(value);
+  for (let i = 0; i < timeFormats.length; i++) {
+    const time = timeFormats[i];
+    if (time.prototype === prototype) return reflectApply(time.format, value, []);
+  }
+}
+
 function copyValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
 
@@ -98,10 +106,8 @@ function copyValue(value: unknown): unknown {
   if (!array) {
     const prototype = objectGetPrototypeOf(value);
     if (prototype !== objectPrototype && prototype !== null) {
-      for (let i = 0; i < timeFormats.length; i++) {
-        const time = timeFormats[i];
-        if (time.prototype === prototype) return reflectApply(time.format, value, []);
-      }
+      const literal = configTimeLiteral(value);
+      if (literal !== undefined) return literal;
       throw new NativeTypeError("Unsupported config value.");
     }
   }

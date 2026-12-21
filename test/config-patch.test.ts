@@ -3,12 +3,23 @@ import * as fs from "node:fs";
 import { chmodSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { configSlice, copyConfigRecord, parseConfig } from "../src/config";
-import { patchConfig } from "../src/config-edit";
+import { editConfig, patchConfig } from "../src/config-edit";
 import { withTempHome } from "./plugin-fixtures";
 
 function slice(path: string, plugin = "demo") {
   return configSlice(parseConfig(readFileSync(path)), plugin);
 }
+
+test("nested edits preserve TOML dates in the plugin and inside rewritten arrays", async () => {
+  await withTempHome(async home => {
+    const path = join(home, "config.toml");
+    writeFileSync(path, "[demo]\nday = 2026-12-21\nitems = [2026-12-20, 1, 2026-12-22]\n");
+    editConfig(path, "demo", "items[1]", "2026-12-21");
+    expect(readFileSync(path, "utf8")).toContain("items = [2026-12-20, 2026-12-21, 2026-12-22]");
+    editConfig(path, "demo", "items[1]");
+    expect(readFileSync(path, "utf8")).toBe("[demo]\nday = 2026-12-21\nitems = [2026-12-20, 2026-12-22]\n");
+  });
+});
 
 test("patches several fields in one rename and preserves untouched bytes, mode and comments", async () => {
   await withTempHome(async home => {

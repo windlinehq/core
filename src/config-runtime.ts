@@ -18,7 +18,7 @@ import type {
 import { configSlice, copyConfigRecord, readConfig } from "./config";
 import { createConfigContexts } from "./config-contexts";
 import { editConfigPath, readConfigPath, snapshotPath } from "./config-path";
-import { patchConfig } from "./config-edit";
+import { patchConfig, type NestedEdit } from "./config-edit";
 import { errorMessage } from "./errors";
 import { editableConfigKeys, editableConfigPatch, editableConfigValues, configKeyIsLive, publicEditableConfigSchema } from "./config-view";
 import type { PermissionsStore } from "./permissions-store";
@@ -590,7 +590,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
   // Both writers run in the same queue. Recheck authority after async plugin
   // validation, immediately before the synchronous compare-and-replace.
   async function savePatch(
-    plugin: ConfigPlugin, clean: ConfigRecord, authorize: () => void, parts?: ConfigPath,
+    plugin: ConfigPlugin, clean: ConfigRecord, authorize: () => void, edit?: NestedEdit,
   ): Promise<boolean> {
     const next = applyPatch(plugin.stored, clean);
     await validateCandidate(plugin, next);
@@ -598,7 +598,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     authorize();
     if (isEqual(next, plugin.stored)) return false;
     try {
-      patchConfig(path, plugin.name, plugin.stored, clean as ConfigPatch, parts);
+      patchConfig(path, plugin.name, plugin.stored, clean as ConfigPatch, edit);
     } catch (error) {
       try { await reconcileDisk(); } catch {}
       throw new NativeError(safeFailure(error, "Cannot save config.toml."));
@@ -637,7 +637,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
       authorize();
       const patch = editConfigPath(plugin.stored, parts, value, change?.ifAbsent);
       if (!objectKeys(patch).length) return false;
-      return savePatch(plugin, patch, authorize, parts.length > 1 ? parts : undefined);
+      return savePatch(plugin, patch, authorize, parts.length > 1 ? { parts, value } : undefined);
     });
   }
 

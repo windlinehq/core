@@ -5,12 +5,13 @@ import {
 import type { BigIntStats } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { ConfigPatch, ConfigRecord, ConfigValue } from "@windline/sdk";
-import { configSlice, MAX_CONFIG_BYTES, parseConfig } from "./config";
+import type { ConfigPatch, ConfigPath, ConfigRecord, ConfigValue } from "@windline/sdk";
+import { configSlice, configTimeLiteral, copyConfigRecord, MAX_CONFIG_BYTES, parseConfig } from "./config";
 import { editConfigPath, parseConfigPath, readConfigPath } from "./config-path";
 import { errorMessage } from "./errors";
 
 type Table = Record<string, unknown>;
+export type NestedEdit = { parts: ConfigPath; value: ConfigValue | undefined };
 
 function* statements(text: string, start: number, inline = false) {
   // Skip strings as units so brackets, comments, and newlines in them stay part of the value.
@@ -161,9 +162,10 @@ export function editConfig(path: string, plugin: string, key: string, value?: st
   const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 
   if (parts.length > 1) {
-    const current = (table ?? Object.create(null)) as ConfigRecord;
-    const patch = editConfigPath(current, parts, requested as ConfigValue | undefined);
-    patchConfig(path, plugin, current, patch, parts);
+    const current = configSlice(before, plugin);
+    const edit = { parts, value: requested as ConfigValue | undefined };
+    const patch = editConfigPath(current, parts, edit.value);
+    patchConfig(path, plugin, current, patch, edit);
     return;
   }
 
@@ -205,6 +207,8 @@ function inlineValue(value: ConfigValue | undefined, depth = 0): string {
   }
   if (Array.isArray(value)) return "[" + value.map(item => inlineValue(item, depth + 1)).join(", ") + "]";
   if (value && typeof value === "object") {
+    const literal = configTimeLiteral(value);
+    if (literal !== undefined) return literal;
     const fields = Object.entries(value).map(([name, field]) => tomlKey(name) + " = " + inlineValue(field, depth + 1));
     return "{ " + fields.join(", ") + " }";
   }
@@ -415,7 +419,7 @@ export function patchConfig(
   plugin: string,
   expected: ConfigRecord,
   patch: ConfigPatch,
-  parts?: readonly (string | number)[],
+  edit?: NestedEdit,
 ): void {
   const { bytes, info } = readEditSource(path);
   const before = parseConfig(bytes) as Table;
@@ -436,10 +440,17 @@ export function patchConfig(
   }
   if (!changes.size) return;
 
+  // SDK snapshots expose dates as strings. Render from the parsed TOML so
+  // replacing an inline table or array keeps untouched date literals typed.
+  if (edit) {
+    const raw = Object.getOwnPropertyDescriptor(before, plugin)?.value ?? Object.create(null);
+    const rendered = editConfigPath(raw, edit.parts, edit.value);
+    for (const [key, value] of Object.entries(rendered)) changes.set(key, value);
+  }
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  const edited = Buffer.from(patchText(text, plugin, changes, parts, current, desired));
+  const edited = Buffer.from(patchText(text, plugin, changes, edit?.parts, current, desired));
   const after = parseConfig(edited) as Table;
-  if (!isDeepStrictEqual(configSlice(after, plugin), desired, compare)) {
+  if (!isDeepStrictEqual(configSlice(after, plugin), edit ? copyConfigRecord(desired) : desired, compare)) {
     throw new Error("Config edit did not produce the requested values.");
   }
   delete before[plugin];
