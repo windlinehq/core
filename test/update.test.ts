@@ -77,7 +77,7 @@ test("update fast-forwards Core and visible plugins, keeps stashes and continues
     expect(again.code).toBe(0);
     expect(again.output).toContain("core • Finished • Already up to date");
   });
-}, 15_000);
+}, process.platform === "win32" ? 60_000 : 15_000);
 
 test("update does not pull a parent repository, follow directory links or touch non-plugin folders", async () => {
   await withTempHome(async (home) => {

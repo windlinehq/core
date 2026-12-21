@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { errorMessage } from "./errors";
 import { formatGitProgress } from "./git-progress";
@@ -30,8 +30,15 @@ async function prepare(row: UpdateRow, core: boolean) {
     row.detail = "No Git checkout";
     return;
   }
-  if (realpathSync(await git(dir, "rev-parse", "--show-toplevel")) !== realpathSync(dir)) {
-    throw new Error("Unexpected Git checkout root");
+  const root = await git(dir, "rev-parse", "--show-toplevel");
+  if (realpathSync(root) !== realpathSync(dir)) {
+    // Git and Bun can spell the same Windows directory differently. Only
+    // accept an alternate spelling when both paths identify the same file.
+    const expected = statSync(dir, { bigint: true });
+    const actual = statSync(root, { bigint: true });
+    if (expected.ino === 0n || expected.dev !== actual.dev || expected.ino !== actual.ino) {
+      throw new Error("Unexpected Git checkout root");
+    }
   }
   return realpathSync(resolve(dir, await git(dir, "rev-parse", "--git-common-dir")));
 }
