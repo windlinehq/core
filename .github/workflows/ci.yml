@@ -43,3 +43,13 @@ jobs:
       - name: Verify SDK tarball
         working-directory: packages/sdk
         run: npm pack --dry-run
+
+  windows-git:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build:sdk
+      - name: Check plugin cloning and updates with Git for Windows
+        run: bun test test/plugin-install.test.ts test/update.test.ts -t "clones without templates|update fast-forwards"
