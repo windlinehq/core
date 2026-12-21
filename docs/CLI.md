@@ -210,6 +210,19 @@ its own Git root. The command never pulls a parent repository containing
 the home. It runs up to four independent pulls at once and serializes
 worktrees that share Git metadata.
 
+**Moving an existing plugin to the published SDK.** The updater pulls plugin
+code and lockfiles but leaves installed plugin dependencies in place. If a
+plugin changed from `link:../core/packages/sdk` to an npm version, stop the
+runtime and run the following once in that updated plugin's folder.
+
+```sh
+bun install --production --frozen-lockfile --ignore-scripts --force
+```
+
+The `--force` flag replaces the old link even when the linked SDK has the
+same version. Restart the runtime after updating the affected plugins.
+Fresh installs already use the pinned package.
+
 **Local changes are stashed before pulling.** Windline saves tracked and
 untracked changes in the affected repository and prints the stash hash,
 even if the subsequent pull fails. Changes stay in the stash until you
