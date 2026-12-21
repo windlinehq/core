@@ -21,7 +21,16 @@ export async function withTempHome(run: (home: string, start: Start) => Promise<
     await run(home, start);
   } finally {
     for (const core of instances.reverse()) await core.stop();
-    await rm(home, { recursive: true, force: true });
+    // Windows may hold a fixture directory briefly after a child exits.
+    for (let retries = 0; ; retries++) {
+      try {
+        await rm(home, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EBUSY" || retries >= 5) throw error;
+        await Bun.sleep(50 * (retries + 1));
+      }
+    }
   }
 }
 
