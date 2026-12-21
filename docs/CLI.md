@@ -74,8 +74,11 @@ reference.
 | `windline config validate` | Parses `config.toml` with the 1 MiB limit and validates each installed plugin's slice against its declared JSON Schema 2020-12 `config` schema. |
 | `windline config set <plugin> <key> <value>` | Sets one key in the plugin's config table. Creates the file or table if needed. |
 | `windline config unset <plugin> <key>` | Removes one key's line and leaves its table. An absent key is an error. |
-| `windline plugin list` | One line per plugin folder in name order, with its quoted name and manifest status or rejection reason. |
+| `windline plugin list` | One line per plugin folder in name order, with its quoted name, disabled state, manifest status or rejection reason. |
 | `windline plugin install` | Choose a Git remote or a local folder. Prints the installed plugin’s manifest name. See [Installing plugins](#installing-plugins) for flags. |
+| `windline plugin enable <name-or-shortname>` | Enables a plugin immediately in a running runtime, or persists the change for the next start when the runtime is stopped. |
+| `windline plugin disable <name-or-shortname>` | Disables a plugin immediately in a running runtime, or persists the change for the next start when the runtime is stopped. Disabled plugins are marked in `plugin list`. |
+| `windline plugin reload <name-or-shortname>` | Reloads a plugin in the running runtime. The runtime must be running. |
 | `windline plugin run <plugin> [args...]` | Starts core, passes `root`'s long-lived CLI token directly to the plugin's `run` function, and stops core when it finishes. |
 | `windline plugin <name-or-shortname> [args...]` | Runs the installed plugin's `run` function with the remaining arguments. |
 | `windline schema` | A JSON object keyed by plugin name, with schemas from valid manifests that declare one. |
@@ -274,6 +277,14 @@ service's home or executable paths. Uninstall preserves your plugins,
 configuration and data.
 
 ## Configuration and plugin commands
+
+The `plugin enable`, `plugin disable` and `plugin reload` commands accept a
+canonical plugin folder name or a manifest shortname. If the runtime is
+stopped, enable and disable save the requested state for its next start;
+reload reports that the runtime must be started. A plugin installed while the
+runtime is running is loaded automatically. If that load fails, the install
+still completes and the CLI reports that you can retry with `plugin reload`
+or restart the runtime.
 
 `config set` and `config unset` take bare TOML keys (ASCII letters, digits,
 underscores, and hyphens). A plugin's top-level table header can use bare or

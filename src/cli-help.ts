@@ -30,10 +30,13 @@ function rules(target: "user-id" | "group-id"): Action[] {
 // Help and the interactive menus use the same actions and positional arguments.
 export const sections: { title: string; commands: Command[] }[] = [
   { title: "Plugins & configuration", commands: [
-    { name: "plugin", hint: "List, install or run plugins", actions: [
-      { name: "list", hint: "Check installed plugins and manifests" },
+    { name: "plugin", hint: "List, install, control or run plugins", actions: [
+      { name: "list", hint: "Check installed, disabled and rejected plugins" },
       { name: "install", hint: "Install from Git or a local folder", optional: "[options]" },
       { name: "run", hint: "Run a plugin as root", fields: ["plugin"], optional: "[args...]" },
+      { name: "enable", hint: "Enable a plugin, now or on next start", fields: ["plugin"] },
+      { name: "disable", hint: "Disable a plugin, now or on next start", fields: ["plugin"] },
+      { name: "reload", hint: "Reload a plugin in the running runtime", fields: ["plugin"] },
     ], tip: "Use windline plugin <name-or-shortname> [args...] to run a plugin directly." },
     { name: "config", hint: "View, edit or validate config.toml", actions: [
       { name: "show", hint: "Print the file or one plugin table", optional: "[plugin]" },

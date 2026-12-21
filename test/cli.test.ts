@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { ensureHome, startCore } from "@windline/core";
 import { runCli } from "../src/cli";
 import { editConfig } from "../src/config-edit";
+import * as runtime from "../src/runtime";
 import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 const schema = { properties: { label: { type: "string" } } };
@@ -593,20 +594,111 @@ test("direct plugin commands resolve canonical names and shortnames and preserve
   });
 });
 
+test("plugin hotplug actions resolve shortnames and persist stopped-runtime state", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    const directory = await writePlugin(home, "ready", {}, "export default { init() {} };");
+    await setPluginShortname(directory, "r");
+
+    expect(await invokeCli(["plugin", "disable", "r"], { home })).toEqual({
+      code: 0,
+      out: ['Plugin "ready" disabled. Windline runtime is stopped; the change applies on next start.'],
+      err: [],
+    });
+    expect(await runReadOnly(["plugin", "list"], home)).toEqual({
+      code: 0, out: ['"ready" disabled'], err: [],
+    });
+    const disabledCore = await startCore({ home });
+    try {
+      expect(disabledCore.plugins.map(plugin => plugin.manifest.name)).not.toContain("ready");
+    } finally {
+      await disabledCore.stop();
+    }
+
+    expect(await invokeCli(["plugin", "enable", "ready"], { home })).toEqual({
+      code: 0,
+      out: ['Plugin "ready" enabled. Windline runtime is stopped; the change applies on next start.'],
+      err: [],
+    });
+    expect(await runReadOnly(["plugin", "list"], home)).toEqual({
+      code: 0, out: ['"ready" ok'], err: [],
+    });
+    const enabledCore = await startCore({ home });
+    try {
+      expect(enabledCore.plugins.map(plugin => plugin.manifest.name)).toContain("ready");
+    } finally {
+      await enabledCore.stop();
+    }
+    expect(await invokeCli(["plugin", "reload", "r"], { home })).toEqual({
+      code: 1, out: [], err: ['Windline runtime is stopped. Start it with "windline runtime" before reloading plugin "ready".'],
+    });
+
+    for (const args of [["plugin", "enable"], ["plugin", "disable", "ready", "extra"], ["plugin", "reload", "../ready"]]) {
+      const result = await invokeCli(args, { home });
+      expect(result.code).not.toBe(0);
+    }
+  });
+});
+
+test("plugin hotplug actions prefer exact canonical names and reject ambiguous shortnames", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    const canonical = await writePlugin(home, "claimed", {}, "export default { init() {} };");
+    const alias = await writePlugin(home, "other", {}, "export default { init() {} };");
+    await setPluginShortname(canonical, "shared");
+    await setPluginShortname(alias, "shared");
+
+    const ambiguous = await invokeCli(["plugin", "disable", "shared"], { home });
+    expect(ambiguous.code).toBe(1);
+    expect(ambiguous.err[0]).toContain('Plugin identifier "shared" is ambiguous.');
+    expect(ambiguous.err[0]).toContain('"claimed"');
+    expect(ambiguous.err[0]).toContain('"other"');
+    expect(await invokeCli(["plugin", "disable", "claimed"], { home })).toMatchObject({ code: 0 });
+    expect(await runReadOnly(["plugin", "list"], home)).toEqual({
+      code: 0, out: ['"claimed" disabled', '"other" ok'], err: [],
+    });
+  });
+});
+
+test("plugin hotplug actions signal the running runtime", async () => {
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    await writePlugin(home, "ready", {});
+    const action = spyOn(runtime, "requestPluginAction").mockResolvedValue(true);
+    try {
+      expect(await invokeCli(["plugin", "enable", "ready"], { home })).toEqual({
+        code: 0, out: ['Plugin "ready" enabled.'], err: [],
+      });
+      expect(await invokeCli(["plugin", "disable", "ready"], { home })).toEqual({
+        code: 0, out: ['Plugin "ready" disabled.'], err: [],
+      });
+      expect(await invokeCli(["plugin", "reload", "ready"], { home })).toEqual({
+        code: 0, out: ['Plugin "ready" reloaded.'], err: [],
+      });
+      expect(action.mock.calls).toEqual([
+        [home, "enable", "ready"], [home, "disable", "ready"], [home, "reload", "ready"],
+      ]);
+    } finally {
+      action.mockRestore();
+    }
+  });
+});
+
 test("reserved plugin verbs keep their arity and canonical-name escape hatch", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    for (const name of ["list", "install", "run"]) {
+    for (const name of ["list", "install", "run", "enable", "disable", "reload"]) {
       await writePlugin(home, name, {}, `export default { init() {}, run() { return 6; } };`);
     }
 
     const list = await invokeCli(["plugin", "list"], { home });
     expect(list.code).toBe(0);
     expect(list.out).toEqual(['"install" ok', '"list" ok', '"run" ok']);
-    for (const args of [["plugin", "list", "extra"], ["plugin", "install"], ["plugin", "install", "source", "extra"], ["plugin", "run"]]) {
+    for (const args of [["plugin", "list", "extra"], ["plugin", "install"], ["plugin", "install", "source", "extra"],
+      ["plugin", "run"], ["plugin", "enable"], ["plugin", "disable", "ready", "extra"], ["plugin", "reload", "ready", "extra"]]) {
       expect(await invokeCli(args, { home })).toMatchObject({ code: 2, out: [] });
     }
-    for (const name of ["list", "install", "run"]) {
+    for (const name of ["list", "install", "run", "enable", "disable", "reload"]) {
       expect(await invokeCli(["plugin", "run", name], { home })).toEqual({ code: 6, out: [], err: [] });
     }
   });

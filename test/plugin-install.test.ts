@@ -7,6 +7,7 @@ import { ensureHome, startCore } from "@windline/core";
 import { writeFakeGit } from "./git-fixtures";
 import { runCli } from "../src/cli";
 import * as homeDirs from "../src/home";
+import * as runtime from "../src/runtime";
 import { parsePluginSource } from "../src/plugin-install";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
@@ -75,6 +76,40 @@ test.each(["absolute path", "file URL"])("installs a plugin from a local %s", as
       expect(await Bun.file(join(installed, "imported")).exists()).toBe(true);
     } finally {
       await core.stop();
+    }
+  });
+});
+
+test("loads a newly installed plugin in a running runtime", async () => {
+  await withInstallHome(async (home, repo) => {
+    commitFixture(repo);
+    const action = spyOn(runtime, "requestPluginAction").mockResolvedValue(true);
+    try {
+      expect(await cli(home, "plugin", "install", repo)).toEqual({
+        code: 0, out: ['Installed and loaded plugin "installed".'], err: [],
+      });
+      expect(action).toHaveBeenCalledWith(home, "load", "installed");
+    } finally {
+      action.mockRestore();
+    }
+  });
+});
+
+test("reports an installed plugin when runtime activation fails and gives recovery commands", async () => {
+  await withInstallHome(async (home, repo) => {
+    commitFixture(repo);
+    const action = spyOn(runtime, "requestPluginAction").mockRejectedValue(new Error("Plugin init failed."));
+    try {
+      const result = await cli(home, "plugin", "install", repo);
+      expect(result.code).toBe(1);
+      expect(result.out).toEqual(['Installed plugin "installed".']);
+      expect(result.err[0]).toContain('Plugin "installed" was installed, but runtime activation failed: Plugin init failed.');
+      expect(result.err[0]).toContain('"windline plugin reload <canonical-name>"');
+      expect(result.err[0]).toContain('"windline runtime restart"');
+      expect(await readdir(join(home, "plugins"))).toEqual(["installed"]);
+      expect(action).toHaveBeenCalledWith(home, "load", "installed");
+    } finally {
+      action.mockRestore();
     }
   });
 });

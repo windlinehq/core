@@ -129,6 +129,22 @@ test("plugin selection skips rejected manifests and passes through plugin help f
   });
 });
 
+test("plugin menu offers hotplug actions and selects an installed canonical name", async () => {
+  await withTempHome(async home => {
+    await ensureHome(home);
+    await writePlugin(home, "ready", { shortname: "r" });
+    const result = await invoke(home, [], ["plugin", "disable", "ready"]);
+    expect(result.code).toBe(0);
+    expect(result.questions).toEqual(["Windline", "windline plugin", "Plugin"]);
+    expect(result.selections).toEqual([
+      ["plugin", "config", "schema", "runtime", "service", "update", "home", "user", "group", "permission", "principal", "exit"],
+      ["list", "install", "run", "enable", "disable", "reload", "back"],
+      ["ready"],
+    ]);
+    expect(result.out[0]).toContain('Plugin "ready" disabled.');
+  });
+});
+
 test("complete commands and redirected calls never prompt", async () => {
   await withTempHome(async home => {
     for (const args of [[], ["service"], ["permission", "grant"], ["config", "set", "demo", "key"]]) {

@@ -44,6 +44,7 @@ const usage = [
   "  windline plugin install --git <remote>",
   "  windline plugin install --local <dir> (--copy | --symlink)",
   "  windline plugin install <source>",
+  "  windline plugin <enable|disable|reload> <name-or-shortname>",
   "  windline plugin run <plugin> [args...]",
   "  windline plugin <plugin> [args...]",
   "  windline schema [plugin]",
@@ -215,6 +216,11 @@ test("styled plugin list, help, and errors retain their plain text", async () =>
     expect(failure.err[0]).toContain("\u001b[31m");
     const validation = await invoke(["config", "validate"], home, styled);
     expect(validation.out[0]).toContain("\u001b[32mok.");
+
+    expect((await invoke(["plugin", "disable", "ready"], home, styled)).code).toBe(0);
+    const disabled = await invoke(["plugin", "list"], home, styled);
+    expect(stripAnsi(disabled.out.find(line => line.includes('"ready"'))!)).toBe('"ready" disabled');
+    expect(disabled.out.find(line => line.includes('"ready"'))).toContain("\u001b[33mdisabled");
   });
 });
 

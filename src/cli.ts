@@ -14,8 +14,9 @@ import { openPermissionsStore } from "./permissions-store";
 import { createPluginCliHost, renderPluginOverview } from "./plugin-cli";
 import { installPlugin } from "./plugin-install";
 import { installArgs, installHelp, InstallCancelled, InstallUsageError } from "./plugin-install-args";
+import { readDisabledPlugins, setPluginDisabled } from "./plugin-state";
 import { formatGitProgress } from "./git-progress";
-import { runtimeCommand } from "./runtime";
+import { requestPluginAction, runtimeCommand } from "./runtime";
 import { serviceCommand, serviceLogs } from "./service";
 import { validateJsonSchema } from "./schema";
 import { withProgress } from "./spinner";
@@ -54,6 +55,7 @@ const usage = `Usage
   windline plugin install --git <remote>
   windline plugin install --local <dir> (--copy | --symlink)
   windline plugin install <source>
+  windline plugin <enable|disable|reload> <name-or-shortname>
   windline plugin run <plugin> [args...]
   windline plugin <plugin> [args...]
   windline schema [plugin]
@@ -75,6 +77,7 @@ function pluginListLine(ui: Ui, folder: string, status: string): string {
   const safeStatus = terminalLine(status);
   if (!ui.color) return `${safeFolder} ${safeStatus}`;
   if (safeStatus === "ok") return `${ui.pc.bold(safeFolder)} ${ui.pc.green("ok")}`;
+  if (safeStatus === "disabled") return `${ui.pc.bold(safeFolder)} ${ui.pc.yellow("disabled")}`;
   const rejected = "rejected.";
   return `${ui.pc.bold(safeFolder)} ${ui.pc.red(rejected)}${safeStatus.slice(rejected.length)}`;
 }
@@ -103,6 +106,29 @@ async function resolvePluginCommand(home: string, identifier: string): Promise<s
     );
   }
   return matches[0] ?? identifier;
+}
+
+async function resolveInstalledPlugin(home: string, identifier: string): Promise<string> {
+  const folders = await listPluginFolders(home);
+  if (folders.includes(identifier)) return identifier;
+  const matches: string[] = [];
+  for (const folder of folders) {
+    let shortname: string | undefined;
+    try {
+      const { manifest } = await readPluginManifest(home, folder);
+      if ("shortname" in manifest && typeof manifest.shortname === "string") shortname = manifest.shortname;
+    } catch {
+      // An invalid manifest still reserves its canonical folder name.
+    }
+    if (shortname === identifier) matches.push(folder);
+  }
+
+  if (matches.length > 1) {
+    const candidates = matches.map((name) => JSON.stringify(name)).join(", ");
+    throw new Error(`Plugin identifier ${JSON.stringify(identifier)} is ambiguous. It matches ${candidates}.`);
+  }
+  if (!matches.length) throw new Error(`Unknown installed plugin ${JSON.stringify(identifier)}.`);
+  return matches[0]!;
 }
 
 async function checkHome(home: string) {
@@ -166,7 +192,10 @@ export async function runCli(
   const install = command === "plugin" && second === "install";
   const pluginRun = command === "plugin" && second === "run" && third !== undefined && count >= 3;
   const pluginList = command === "plugin" && second === "list" && count === 2;
-  const pluginVerb = command === "plugin" && (second === "list" || second === "install" || second === "run");
+  const pluginAction = command === "plugin" && (second === "enable" || second === "disable" || second === "reload") &&
+    third !== undefined && count === 3;
+  const pluginVerb = command === "plugin" && (second === "list" || second === "install" || second === "run" ||
+    second === "enable" || second === "disable" || second === "reload");
   const pluginCommand = command === "plugin" && second !== undefined && !pluginVerb;
   const update = command === "update" && count === 1;
   const lifecycle = second === "start" || second === "stop" || second === "restart";
@@ -175,7 +204,7 @@ export async function runCli(
   const service = command === "service" && count === 2 && (lifecycle || second === "install" || second === "uninstall");
   const logs = command === "service" && second === "logs" && (count === 2 || (count === 3 && third === "--watch"));
   const admin = parseAdminCommand(args);
-  const valid = admin || update || runtime || service || logs || validate || edit || install || pluginRun || pluginCommand ||
+  const valid = admin || update || runtime || service || logs || validate || edit || install || pluginRun || pluginAction || pluginCommand ||
     (command === "home" && count === 1) ||
     (command === "config" && second === "path" && count === 2) ||
     (command === "config" && second === "show" && (count === 2 || count === 3)) ||
@@ -284,6 +313,21 @@ export async function runCli(
 
     if (!(await lstat(join(home, "plugins"))).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
     if (update) return await updateRepositories(home, ui, line => io.out(line), options?.stallMs);
+    if (pluginAction) {
+      const pluginName = await resolveInstalledPlugin(home, third!);
+      const action = second as "enable" | "disable" | "reload";
+      const succeeded = await requestPluginAction(home, action, pluginName);
+      if (succeeded) {
+        io.out(ui.pc.green(`Plugin ${JSON.stringify(pluginName)} ${action === "reload" ? "reloaded" : `${action}d`}.`));
+        return 0;
+      }
+      if (action === "reload") {
+        throw new Error(`Windline runtime is stopped. Start it with "windline runtime" before reloading plugin ${JSON.stringify(pluginName)}.`);
+      }
+      await setPluginDisabled(home, pluginName, action === "disable");
+      io.out(ui.pc.green(`Plugin ${JSON.stringify(pluginName)} ${action}d. Windline runtime is stopped; the change applies on next start.`));
+      return 0;
+    }
     if (pluginRun || pluginCommand) {
       const pluginName = pluginRun ? third! : await resolvePluginCommand(home, second!);
       const pluginArgs = args.slice(pluginRun ? 3 : 2);
@@ -316,16 +360,34 @@ export async function runCli(
         onProgress: (event) => update(formatGitProgress(event)),
       }), options?.spinnerDelayMs);
       const line = terminalLine(`Installed plugin ${JSON.stringify(name)}.`);
-      io.out(ui.color ? ui.pc.green(line) : line);
+      try {
+        const loaded = await requestPluginAction(home, "load", name);
+        if (loaded) {
+          const loadedLine = terminalLine(`Installed and loaded plugin ${JSON.stringify(name)}.`);
+          io.out(ui.color ? ui.pc.green(loadedLine) : loadedLine);
+        } else {
+          io.out(ui.color ? ui.pc.green(line) : line);
+        }
+      } catch (error) {
+        io.out(ui.color ? ui.pc.green(line) : line);
+        const message = terminalLine(
+          `Plugin ${JSON.stringify(name)} was installed, but runtime activation failed: ${errorMessage(error)} ` +
+          `Retry with "windline plugin reload <canonical-name>" or "windline runtime restart".`,
+        );
+        io.err(ui.color ? ui.pc.red(message) : message);
+        return 1;
+      }
       return 0;
     }
     const folders = await listPluginFolders(home);
     if (command === "plugin") {
+      const disabled = await readDisabledPlugins(home);
       if (options?.interactive && !folders.length) io.out("No plugins installed. Try " + ui.pc.cyan("windline plugin install") + ".");
       for (const folder of folders) {
         let status = "ok";
         try {
           await readPluginManifest(home, folder);
+          if (disabled.has(folder)) status = "disabled";
         } catch (error) {
           status = `rejected. ${errorMessage(error)}`;
         }
@@ -353,7 +415,7 @@ export async function runCli(
       return 130;
     }
     const message = errorMessage(error);
-    const sanitize = admin || install || edit || pluginRun || pluginCommand || update || runtime || service || logs;
+    const sanitize = admin || install || edit || pluginRun || pluginAction || pluginCommand || update || runtime || service || logs;
     const displayMessage = sanitize ? terminalLine(message) : message;
     io.err(ui.color ? ui.pc.red(terminalLine(displayMessage)) : displayMessage);
     if (error instanceof InstallUsageError) {

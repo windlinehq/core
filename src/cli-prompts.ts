@@ -111,9 +111,16 @@ async function promptField(prompts: Prompts, home: string, field: Field, args: s
     if (!lstatSync(join(home, "plugins")).isDirectory()) throw new Error("Expected plugins/ to be a directory.");
     const plugins: string[] = [];
     for (const folder of await listPluginFolders(home)) {
-      if (await readPluginManifest(home, folder).catch(() => undefined)) plugins.push(folder);
+      if (action !== "enable" && action !== "disable" && action !== "reload" &&
+          !await readPluginManifest(home, folder).catch(() => undefined)) continue;
+      plugins.push(folder);
     }
-    return [await choose(prompts, "Run a plugin as root", plugins, "No valid plugins. Try windline plugin install.")];
+    const label = action === "enable" || action === "disable" || action === "reload"
+      ? "Plugin" : "Run a plugin as root";
+    const empty = action === "enable" || action === "disable" || action === "reload"
+      ? "No plugins installed. Try windline plugin install."
+      : "No valid plugins. Try windline plugin install.";
+    return [await choose(prompts, label, plugins, empty)];
   }
   if (field === "principal") return [await prompts.text("Principal", "plugin:windline-agent")];
   if (field === "node") {
