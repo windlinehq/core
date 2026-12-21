@@ -126,6 +126,7 @@ test("an invalid unload declaration is rejected before init", async () => {
     const core = await startCore({ home, log() {} });
     expect(core.rejected).toEqual([{ name: "invalid", reason: "Plugin failed to start. The unload field must be a function." }]);
     expect((await loadPlugin(directory)).initialized).toBe(false);
+    await core.stop();
   });
 });
 

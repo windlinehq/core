@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { startCore } from "@windline/core";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
 const callerProvider = `
@@ -15,7 +14,7 @@ const callerProvider = `
 `;
 
 test("stamps each consumer's principal when it calls the same provider", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, callerProvider);
     for (const name of ["first", "second"]) {
       await writePlugin(home, name, { require: ["example@1"] }, `
@@ -29,7 +28,7 @@ test("stamps each consumer's principal when it calls the same provider", async (
       `);
     }
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     expect(core.consumers("example@1")).toEqual(["first", "second"]);
     expect(core).not.toHaveProperty("scope");
@@ -47,7 +46,7 @@ test("stamps each consumer's principal when it calls the same provider", async (
 });
 
 test("core method errors expose no registry or handle state", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, callerProvider);
     const consumer = await writePlugin(home, "consumer", { require: ["example@1"] }, `
       export let invoke;
@@ -63,7 +62,7 @@ test("core method errors expose no registry or handle state", async () => {
       } };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     const { invoke } = await import(pathToFileURL(join(consumer, "main.ts")).href);
     const error = await invoke();
@@ -82,7 +81,7 @@ test("core method errors expose no registry or handle state", async () => {
 });
 
 test("binds scope calls to the consumer despite forged inputs and mutation", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, callerProvider);
     const consumer = await writePlugin(home, "consumer", { require: ["example@1"] }, `
       export let invoke;
@@ -107,7 +106,7 @@ test("binds scope calls to the consumer despite forged inputs and mutation", asy
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     const { invoke } = await import(pathToFileURL(join(consumer, "main.ts")).href);
     expect(await invoke()).toEqual({
@@ -124,7 +123,7 @@ test("binds scope calls to the consumer despite forged inputs and mutation", asy
 });
 
 test("a provider cannot change its received stamp or reuse it as an outgoing caller", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, callerProvider);
     await writePlugin(home, "relay", { provides: ["relay@1"], require: ["example@1"] }, `
       let handle;
@@ -160,7 +159,7 @@ test("a provider cannot change its received stamp or reuse it as an outgoing cal
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     const { invoke, invokeAgain } = await import(pathToFileURL(join(consumer, "main.ts")).href);
     const first = await invoke();
@@ -179,7 +178,7 @@ test("a provider cannot change its received stamp or reuse it as an outgoing cal
 });
 
 test("a returned handle keeps the principal that created it", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, callerProvider);
     await writePlugin(home, "relay", { provides: ["relay@1"], require: ["example@1"] }, `
       let handle;
@@ -199,7 +198,7 @@ test("a returned handle keeps the principal that created it", async () => {
       } };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     const { invoke } = await import(pathToFileURL(join(consumer, "main.ts")).href);
     expect(await invoke()).toEqual({ call: { caller: "plugin:relay" }, args: [] });
@@ -207,7 +206,7 @@ test("a returned handle keeps the principal that created it", async () => {
 });
 
 test("keeps caller stamps separate across interleaved async calls", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writePlugin(home, "provider", { provides: ["example@1"] }, `
       export let callers = [];
       export default {
@@ -232,7 +231,7 @@ test("keeps caller stamps separate across interleaved async calls", async () => 
       `);
     }
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     const first = await import(pathToFileURL(join(home, "plugins", "first", "main.ts")).href);
     const second = await import(pathToFileURL(join(home, "plugins", "second", "main.ts")).href);
@@ -262,7 +261,7 @@ const builtinPatches = [
 
 for (const [name, patch, restore] of builtinPatches) {
   test(`stamps calls when ${name} is patched at module top level and in init`, async () => {
-    await withTempHome(async (home) => {
+    await withTempHome(async (home, start) => {
       await writePlugin(home, "provider", { provides: ["example@1"] }, callerProvider);
       const consumer = await writePlugin(home, "consumer", { require: ["example@1"] }, `
         const original = {
@@ -315,7 +314,7 @@ for (const [name, patch, restore] of builtinPatches) {
         promiseThen: globalThis.Promise.prototype.then,
       };
       try {
-        const core = await startCore({ home });
+        const core = await start();
         expect(core.rejected).toEqual([]);
         const { invoke } = await import(pathToFileURL(join(consumer, "main.ts")).href);
         const result = await invoke();
@@ -340,7 +339,7 @@ for (const [name, patch, restore] of builtinPatches) {
 }
 
 test("appends child principal suffixes as given and rejects invalid suffixes", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, callerProvider);
     const consumer = await writePlugin(home, "consumer", { require: ["example@1"] }, `
       export let scopeHandle;
@@ -359,7 +358,7 @@ test("appends child principal suffixes as given and rejects invalid suffixes", a
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     const { invoke, scopeHandle } = await import(pathToFileURL(join(consumer, "main.ts")).href);
     const suffix = " :owner::?@/\t\u0301 ";

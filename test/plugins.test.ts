@@ -3,11 +3,10 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginManifest } from "@windline/sdk";
-import { startCore } from "@windline/core";
 import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("loads a TypeScript plugin in core's process and registers all its scopes", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const fields = {
       provides: ["first@1", "second@2"],
       hooks: ["first@1:ExampleEvent"],
@@ -27,7 +26,7 @@ test("loads a TypeScript plugin in core's process and registers all its scopes",
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     const dataDir = join(home, "data", "example");
     expect(core.home).toBe(home);
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["example"]);
@@ -60,7 +59,7 @@ test("loads a TypeScript plugin in core's process and registers all its scopes",
 });
 
 test("logs a missing entry before importing a valid plugin", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "active", {}, `
       import { writeFile } from "node:fs/promises";
       await writeFile(new URL("../../data/active/imported", import.meta.url), "imported");
@@ -71,8 +70,7 @@ test("logs a missing entry before importing a valid plugin", async () => {
 
     const marker = join(home, "data", "active", "imported");
     const logs: string[] = [];
-    const core = await startCore({
-      home,
+    const core = await start({
       log(message) {
         expect(existsSync(marker)).toBe(false);
         logs.push(message);
@@ -91,12 +89,12 @@ test("logs a missing entry before importing a valid plugin", async () => {
 });
 
 test("logs an invalid scope manifest and keeps starting valid plugins", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "invalid", { provides: ["Invalid@1"] }, 'throw new Error("Must not import.");');
     await writePlugin(home, "active");
 
     const logs: string[] = [];
-    const core = await startCore({ home, log: (message) => logs.push(message) });
+    const core = await start({ log: (message) => logs.push(message) });
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["active"]);
     expect(core.rejected).toEqual([{
       name: "invalid",
@@ -108,13 +106,13 @@ test("logs an invalid scope manifest and keeps starting valid plugins", async ()
 });
 
 test("preserves existing plugin data when starting core", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "example");
     const dataDir = join(home, "data", "example");
     await mkdir(dataDir, { recursive: true });
     await writeFile(join(dataDir, "state.json"), "plugin data");
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["example"]);
     expect(await readdir(dataDir)).toEqual(["state.json"]);
     expect(await readFile(join(dataDir, "state.json"), "utf8")).toBe("plugin data");
@@ -122,7 +120,7 @@ test("preserves existing plugin data when starting core", async () => {
 });
 
 test("registers valid plugins and skips missing required scopes transitively", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const blocked = 'throw new Error("Blocked plugin was imported.");';
     await writePlugin(home, "blocked", { provides: ["feature@1"], require: ["base@1"] }, blocked);
     await writePlugin(home, "consumer", { require: ["feature@1"] }, blocked);
@@ -137,7 +135,7 @@ test("registers valid plugins and skips missing required scopes transitively", a
       };
     `);
 
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["provider"]);
     expect(core.rejected).toEqual([
       { name: "blocked", reason: "No started provider for required scopes base@1." },
@@ -149,7 +147,7 @@ test("registers valid plugins and skips missing required scopes transitively", a
 });
 
 test("starts required providers first and reports wanted scopes missing at init", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "z-provider", { provides: ["separate@1"] },
       'export default { scopes: { "separate@1": {} }, init() {} };');
     await writePlugin(home, "y-provider", { provides: ["feature@1", "available@1"] },
@@ -169,7 +167,7 @@ test("starts required providers first and reports wanted scopes missing at init"
     await writePlugin(home, "z-later", { provides: ["later@1"] },
       'export default { scopes: { "later@1": {} }, init() {} };');
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual([
       "y-provider", "a-consumer", "z-later", "z-provider",
     ]);
@@ -184,12 +182,12 @@ test("starts required providers first and reports wanted scopes missing at init"
 });
 
 test("skips plugins with a required scope cycle", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const blocked = 'throw new Error("Blocked plugin was imported.");';
     await writePlugin(home, "first", { provides: ["first@1"], require: ["second@1"] }, blocked);
     await writePlugin(home, "second", { provides: ["second@1"], require: ["first@1"] }, blocked);
 
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.plugins).toEqual([]);
     expect(core.rejected).toEqual([
       { name: "first", reason: "No started provider for required scopes second@1." },
@@ -199,7 +197,7 @@ test("skips plugins with a required scope cycle", async () => {
 });
 
 test.each(["sync", "async"])("isolates import and %s init failures and skips their dependents", async (kind) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "a-import", {}, 'throw new Error("Import failed.");');
     await writePlugin(home, "b-export", {}, "export default {};");
     await writePlugin(home, "c-init", { provides: ["feature@1"] }, `
@@ -212,7 +210,7 @@ test.each(["sync", "async"])("isolates import and %s init failures and skips the
     await writePlugin(home, "e-active", { entry: "main.js" });
 
     const logs: string[] = [];
-    const core = await startCore({ home, log: (message) => logs.push(message) });
+    const core = await start({ log: (message) => logs.push(message) });
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["e-active"]);
     expect(core.rejected).toEqual([
       { name: "a-import", reason: "Plugin failed to start. Import failed." },
@@ -226,14 +224,14 @@ test.each(["sync", "async"])("isolates import and %s init failures and skips the
 });
 
 test("skips a plugin whose data directory cannot be created", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "a-blocked", {}, 'throw new Error("Blocked plugin was imported.");');
     await writePlugin(home, "b-active");
     const data = join(home, "data");
     await mkdir(data);
     await writeFile(join(data, "a-blocked"), "existing file");
 
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.plugins.map((plugin) => plugin.manifest.name)).toEqual(["b-active"]);
     expect(core.rejected).toHaveLength(1);
     expect(core.rejected[0].name).toBe("a-blocked");
@@ -243,7 +241,7 @@ test("skips a plugin whose data directory cannot be created", async () => {
 });
 
 test("plugin metadata exposes immutable icons only while the plugin is started", async () => {
-  await withTempHome(async home => {
+  await withTempHome(async (home, start) => {
     const dir = await writePlugin(home, "art", {
       displayName: "Art", icon: { path: "mark.svg", monochrome: true }, permissions: ["private.read"],
     });
@@ -252,7 +250,7 @@ test("plugin metadata exposes immutable icons only while the plugin is started",
       export let lookup;
       export default { init(ctx) { lookup = ctx.pluginMetadata; } };
     `);
-    const core = await startCore({ home });
+    const core = await start();
     try {
       const { lookup } = await loadPlugin(consumer);
       const data = lookup("art");

@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { startCore } from "@windline/core";
 import { scopes } from "@windline/sdk";
 import type { CallInfo, PluginManifest, ScopeHandle, ScopeImplementation, ScopeRef } from "@windline/sdk";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
@@ -19,14 +18,14 @@ const handleTypeCheck: ScopeHandle = {
 };
 
 test("lists started providers and consumers by scope ref", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "a-required", { require: ["example@1"], want: ["example@1"] });
     await writePlugin(home, "b-wanted", { want: ["example@1", "absent@1"] });
     await writePlugin(home, "c-blocked", { require: ["missing@1"], want: ["example@1"] });
     await writePlugin(home, "provider", { provides: ["example@1", "example@2"] },
       'export default { scopes: { "example@1": {}, "example@2": {} }, init() {} };');
 
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.rejected.map(({ name }) => name)).toEqual(["c-blocked"]);
     expect(core.providers("example@1")).toEqual(["provider"]);
     expect(core.consumers("example@1")).toEqual(["b-wanted", "a-required"]);
@@ -77,7 +76,7 @@ test.each([
   ["example", 1],
   ["agent", 2],
 ] as const)("rejects two providers of %s at versions 1 and %i before import", async (name, secondVersion) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const metadata = scopes.find((scope) => scope.name === name);
     if (name === "example") {
       expect(metadata).toBeUndefined();
@@ -99,7 +98,7 @@ test.each([
       `);
     }
 
-    await expect(startCore({ home })).rejects.toThrow(
+    await expect(start()).rejects.toThrow(
       `Scope "${name}" allows one provider. Plugins "first" and "second" both provide it.`,
     );
     for (const plugin of ["first", "second"]) {
@@ -110,7 +109,7 @@ test.each([
 });
 
 test("calls sync and async provider methods with the given arguments", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, `
       export default {
         scopes: {
@@ -146,7 +145,7 @@ test("calls sync and async provider methods with the given arguments", async () 
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     expect(JSON.parse(await readFile(join(home, "data", "consumer", "result.json"), "utf8"))).toEqual({
       label: "EXAMPLE", syncIdentity: true, asyncIdentity: true,
@@ -155,7 +154,7 @@ test("calls sync and async provider methods with the given arguments", async () 
 });
 
 test("calls a wanted scope after its provider starts", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const consumer = await writePlugin(home, "consumer", { want: ["example@1"] }, `
       export let callProvider: () => Promise<unknown>;
       export default {
@@ -172,7 +171,7 @@ test("calls a wanted scope after its provider starts", async () => {
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["consumer", "provider"]);
     const { callProvider } = await import(pathToFileURL(join(consumer, "main.ts")).href);
     expect(await callProvider()).toBe("provider result");
@@ -180,7 +179,7 @@ test("calls a wanted scope after its provider starts", async () => {
 });
 
 test("a wanted handle rejects calls if its provider never starts", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const consumer = await writePlugin(home, "consumer", { want: ["absent@1"] }, `
       export let savedHandle: { call(method: string, ...args: unknown[]): Promise<unknown> };
       export default {
@@ -190,7 +189,7 @@ test("a wanted handle rejects calls if its provider never starts", async () => {
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["consumer"]);
     expect(core.rejected).toEqual([]);
     expect(core.listScopes()).toEqual([
@@ -218,7 +217,7 @@ const callErrors: [string, Partial<PluginManifest>, ScopeRef, string, string][] 
 ];
 
 test.each(callErrors)("reports %s", async (_description, fields, ref, method, message) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const implementation = method === "inherited"
       ? `
         const inherited = { inherited(_call: unknown) { return "not declared"; } };
@@ -236,14 +235,14 @@ test.each(callErrors)("reports %s", async (_description, fields, ref, method, me
       };
     `);
 
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.rejected).toEqual([{ name: "b-consumer", reason: `Plugin failed to start. ${message}` }]);
     expect(core.consumers(ref)).toEqual([]);
   });
 });
 
 test.each(["sync", "async"])("%s provider method errors reject calls without stopping core", async (kind) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const consumer = await writePlugin(home, "consumer", { require: ["example@1"] }, `
       export let invoke: (method: string) => Promise<unknown>;
       export default {
@@ -263,7 +262,7 @@ test.each(["sync", "async"])("%s provider method errors reject calls without sto
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     const { invoke } = await import(pathToFileURL(join(consumer, "main.ts")).href);
     await expect(invoke("run")).rejects.toThrow("provider failed");
     expect(await invoke("who")).toBe("plugin:consumer");
@@ -281,7 +280,7 @@ test.each([
   ["a non-function method", 'scopes: { "example@1": { run: true } },',
     'Method "run" of scope "example@1" must be a function.'],
 ])("rejects a provider with %s before init", async (_description, fields, message) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["example@1"] }, `
       import { writeFile } from "node:fs/promises";
       await writeFile(new URL("./imported", import.meta.url), "imported");
@@ -294,7 +293,7 @@ test.each([
     `);
     await writePlugin(home, "consumer", { require: ["example@1"] });
 
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.plugins).toEqual([]);
     expect(core.rejected).toEqual([
       { name: "provider", reason: `Plugin failed to start. ${message}` },
@@ -307,7 +306,7 @@ test.each([
 });
 
 test("calls the adapter for the exact version from one provider", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["agent@1", "agent@2"] }, `
       const agent2 = {
         run(_call: { readonly caller: string }, input: { text: string }) {
@@ -332,7 +331,7 @@ test("calls the adapter for the exact version from one provider", async () => {
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     expect(core.providers("agent@1")).toEqual(["provider"]);
     expect(core.providers("agent@2")).toEqual(["provider"]);
@@ -343,7 +342,7 @@ test("calls the adapter for the exact version from one provider", async () => {
 });
 
 test("logs provider and hook failures without caller suffixes, payloads, or exception text", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     await writePlugin(home, "provider", { provides: ["inference@1"] }, `
       export default {
         scopes: { "inference@1": {
@@ -365,7 +364,7 @@ test("logs provider and hook failures without caller suffixes, payloads, or exce
       };
     `);
     const lines: string[] = [];
-    const core = await startCore({ home, log(line) { lines.push(line); throw new Error("broken sink"); } });
+    const core = await start({ log(line) { lines.push(line); throw new Error("broken sink"); } });
     try {
       const { ctx } = await import(pathToFileURL(join(path, "main.ts")).href);
       const handle = ctx.scopes.as("private");

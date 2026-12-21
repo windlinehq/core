@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { startCore } from "@windline/core";
 import type { EventEnvelope, PluginContext } from "@windline/sdk";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
@@ -22,7 +21,7 @@ function writeProvider(home: string) {
 }
 
 test("runs pre, run, and end in order with the same envelope and untouched data", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writeProvider(home);
     const observer = await writePlugin(home, "observer", { hooks: [hookKey] }, `
       export const stages = [];
@@ -45,7 +44,7 @@ test("runs pre, run, and end in order with the same envelope and untouched data"
       };
     `);
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     expect(core.consumers("agent@1")).toEqual([]);
     const { emit }: Pick<PluginContext, "emit"> = await loadPlugin(provider);
@@ -78,7 +77,7 @@ test("runs pre, run, and end in order with the same envelope and untouched data"
 });
 
 test("routes by exact scope ref and event name, including colons in the event name", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writeProvider(home);
     const observer = await writePlugin(home, "observer", { hooks: [hookKey, "agent@1:Tool:Run"] }, `
       export const received = [];
@@ -90,7 +89,7 @@ test("routes by exact scope ref and event name, including colons in the event na
         init() {},
       };
     `);
-    expect((await startCore({ home })).rejected).toEqual([]);
+    expect((await start()).rejected).toEqual([]);
     const { emit } = await loadPlugin(provider);
     await emit("agent@1", "ToolRun", null);
     await emit("agent@2", "ToolRun", null);
@@ -103,7 +102,7 @@ test("routes by exact scope ref and event name, including colons in the event na
 });
 
 test("only a started provider can emit for its declared ref", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writePlugin(home, "provider", { provides: ["agent@1"] }, `
       export let emit;
       export let initError;
@@ -134,7 +133,7 @@ test("only a started provider can emit for its declared ref", async () => {
       };
     `);
 
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.rejected.map(({ name }) => name)).toEqual(["failed"]);
     const startedProvider = await loadPlugin(provider);
     expect(startedProvider.initError.message).toContain('cannot emit for scope "agent@1" before it starts');
@@ -177,7 +176,7 @@ async function withDeadline<T>(promise: Promise<T>): Promise<T> {
 }
 
 test.each(["original", "swapped"])("runs both hook stages concurrently with %s plugin names", async (names) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writeProvider(home);
     const preBarrier = barrier(3);
     const endBarrier = barrier(3);
@@ -220,7 +219,7 @@ test.each(["original", "swapped"])("runs both hook stages concurrently with %s p
       `));
     }
 
-    const core = await startCore({ home });
+    const core = await start();
     expect(core.rejected).toEqual([]);
     expect(core.plugins.map(({ manifest }) => manifest.name)).toEqual(["observer", "provider", "z-hook", "a-hook"]);
     const plugins = await Promise.all(directories.map(loadPlugin));
@@ -244,7 +243,7 @@ test.each(["original", "swapped"])("runs both hook stages concurrently with %s p
 });
 
 test.each(["sync", "async"])("end hooks finish after a %s run failure and emit rejects with the original error", async (kind) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writeProvider(home);
     await writePlugin(home, "a-failing", { hooks: [hookKey] }, `
       export default {
@@ -262,7 +261,7 @@ test.each(["sync", "async"])("end hooks finish after a %s run failure and emit r
         init() {},
       };
     `);
-    expect((await startCore({ home })).rejected).toEqual([]);
+    expect((await start()).rejected).toEqual([]);
     const { emit } = await loadPlugin(provider);
     const original = new Error("Run failed");
     const run = () => { throw original; };
@@ -280,7 +279,7 @@ test.each(["sync", "async"])("end hooks finish after a %s run failure and emit r
 });
 
 test("handles unusual pre decisions without invoking decision getters", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writeProvider(home);
     const observer = await writePlugin(home, "observer", { hooks: [hookKey] }, `
       export const decisions = new Map();
@@ -289,7 +288,7 @@ test("handles unusual pre decisions without invoking decision getters", async ()
         init() {},
       };
     `);
-    expect((await startCore({ home })).rejected).toEqual([]);
+    expect((await start()).rejected).toEqual([]);
     const [{ emit }, { decisions }] = await Promise.all([loadPlugin(provider), loadPlugin(observer)]);
     let cancelGetterCalls = 0;
     let reasonGetterCalls = 0;
@@ -339,7 +338,7 @@ test("handles unusual pre decisions without invoking decision getters", async ()
 });
 
 test("recursive emits and scope calls keep the hook principal, and run cannot change stamps", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writePlugin(home, "provider", { provides: ["agent@1"] }, `
       export let emit;
       export default {
@@ -376,7 +375,7 @@ test("recursive emits and scope calls keep the hook principal, and run cannot ch
       let emit;
       let scope;
     `);
-    expect((await startCore({ home })).rejected).toEqual([]);
+    expect((await start()).rejected).toEqual([]);
     const { emit } = await loadPlugin(provider);
     const hook = await loadPlugin(safety);
     const forged = { emitter: "plugin:forged" };
@@ -402,7 +401,7 @@ test("recursive emits and scope calls keep the hook principal, and run cannot ch
 });
 
 test("stamps and freezes event principals despite forged inputs and patched builtins", async () => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const provider = await writePlugin(home, "provider", { provides: ["agent@1"] }, `
       export let invoke;
       export default {
@@ -463,7 +462,7 @@ test("stamps and freezes event principals despite forged inputs and patched buil
 
     const ownKeys = Reflect.ownKeys;
     try {
-      expect((await startCore({ home })).rejected).toEqual([]);
+      expect((await start()).rejected).toEqual([]);
     } finally {
       Reflect.ownKeys = ownKeys;
     }
@@ -492,7 +491,7 @@ test.each([
   ["a non-function stage", `hooks: { "${hookKey}": { pre: true } },`, `Stage "pre" of hook "${hookKey}" must be a function.`],
   ["an extra stage", `hooks: { "${hookKey}": { run() {} } },`, `Unexpected stage in hook "${hookKey}". Expected edit, check, pre, or end.`],
 ])("rejects hook declarations with %s before init", async (_description, fields, message) => {
-  await withTempHome(async (home) => {
+  await withTempHome(async (home, start) => {
     const observer = await writePlugin(home, "observer", { hooks: [hookKey] }, `
       export let initialized = false;
       export default {
@@ -500,7 +499,7 @@ test.each([
         init() { initialized = true; },
       };
     `);
-    const core = await startCore({ home, log() {} });
+    const core = await start({ log() {} });
     expect(core.plugins).toEqual([]);
     expect(core.rejected).toEqual([{ name: "observer", reason: `Plugin failed to start. ${message}` }]);
     expect((await loadPlugin(observer)).initialized).toBe(false);
