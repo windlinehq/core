@@ -22,6 +22,9 @@ fail() {
 
 command -v git >/dev/null 2>&1 || fail "Git is required. Install Git and run this script again."
 command -v bun >/dev/null 2>&1 || fail "Bun is required. Install Bun and run this script again."
+if ! bun -e "process.exit(Bun.semver.satisfies(Bun.version, '>=1.4.0') ? 0 : 1)"; then
+  fail "Found Bun $(bun --version). Windline requires Bun 1.4.0 or newer to read its lockfiles. Upgrade Bun and run this script again."
+fi
 
 mkdir -p "$HOME_DIR"
 if [[ -L "$CORE_DIR" ]]; then

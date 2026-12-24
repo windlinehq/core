@@ -3,6 +3,9 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "paths": {
+      "@windline/sdk": ["./packages/sdk/src/index.ts"]
+    },
     "strict": true,
     "verbatimModuleSyntax": true
   },

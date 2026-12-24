@@ -47,6 +47,11 @@ function Invoke-Checked([string]$Name, [string[]]$Arguments) {
 
 $git = Get-CommandPath 'git'
 $bun = Get-CommandPath 'bun'
+$supported = Invoke-Captured $bun @('-e', "console.log(Bun.semver.satisfies(Bun.version, '>=1.4.0'))")
+if ($supported -ne 'true') {
+  $version = Invoke-Captured $bun @('--version')
+  throw "Found Bun $version. Windline requires Bun 1.4.0 or newer to read its lockfiles. Upgrade Bun and run this script again."
+}
 New-Item -ItemType Directory -Force -Path $homeDir | Out-Null
 
 if (Test-Path -LiteralPath $coreDir) {

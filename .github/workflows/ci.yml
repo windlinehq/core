@@ -9,6 +9,51 @@ permissions:
   contents: read
 
 jobs:
+  install:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.13"
+      - name: Reject older Bun before cloning on Linux
+        if: runner.os == 'Linux'
+        run: |
+          export WINDLINE_HOME="$RUNNER_TEMP/old-bun-home"
+          if bash install.sh > installer.log 2>&1; then exit 1; fi
+          test ! -e "$WINDLINE_HOME"
+          grep -F 'requires Bun 1.4.0 or newer' installer.log
+      - name: Reject older Bun before cloning on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $env:WINDLINE_HOME = Join-Path $env:RUNNER_TEMP 'old-bun-home'
+          try {
+            ./install.ps1
+            throw 'Installer accepted Bun 1.3.13'
+          } catch {
+            if ($_.Exception.Message -notlike '*requires Bun 1.4.0 or newer*') { throw }
+          }
+          if (Test-Path $env:WINDLINE_HOME) { throw 'Installer created a home' }
+      - name: Reject older Bun before importing Core
+        shell: bash
+        run: |
+          if bun bin/windline.ts --help > cli.log 2>&1; then exit 1; fi
+          grep -F 'requires Bun 1.4.0 or newer' cli.log
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.0"
+      - name: Start Core from a fresh checkout before building the SDK
+        working-directory: bin
+        shell: bash
+        run: |
+          bun install --frozen-lockfile
+          bun windline.ts --help
+          git diff --exit-code -- ../bun.lock ../package.json
+
   test:
     strategy:
       fail-fast: false

@@ -1,7 +1,11 @@
 # Install Windline Core
 
-Windline Core runs on macOS, Linux, and Windows with [Bun](https://bun.sh/) and
-Git installed. The installer clones `windlinehq/core` into
+Windline Core runs on macOS, Linux, and Windows with [Bun](https://bun.sh/)
+1.4.0 or newer and Git installed. Check `bun --version` if you see
+`UnknownLockfileVersion`. Upgrade Bun using the same method you used to
+install it, then rerun the installer.
+
+The installer clones `windlinehq/core` into
 `$WINDLINE_HOME/core` (default `~/.windline/core`), installs the locked Bun
 dependencies, builds the SDK workspace package, initializes the home layout,
 and places a `windline` launcher in `~/.local/bin`.
@@ -38,6 +42,25 @@ The installer links `~/.local/bin/windline.cmd` to the Core launcher and adds
 elevated shell to create symbolic links. If link creation is unavailable, the
 installer places a small `.cmd` launcher there instead. Start a new terminal
 if the `windline` command is not found in the current one.
+
+## Running from a Core checkout
+
+Run both commands from the root of a fresh Core clone.
+
+```sh
+bun install --frozen-lockfile
+bun bin/windline.ts --help
+```
+
+Core reads `@windline/sdk` from `packages/sdk/src`. Adding the npm package
+inside this workspace can cause a dependency loop.
+
+If you ran `bun install` with Bun 1.3, it may have rewritten `bun.lock`.
+After upgrading Bun, check `git diff -- bun.lock` in the Core root. If the
+changes came from the failed install, use `git stash push -- bun.lock` to
+set them aside and rerun the installer. For a manual install on an older
+checkout, run `bun install --frozen-lockfile` followed by `bun run build:sdk`
+before starting the CLI.
 
 ## Home and updates
 

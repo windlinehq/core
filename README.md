@@ -15,7 +15,7 @@ bun run typecheck
 
 ## Install
 
-Requirements: Git and [Bun](https://bun.sh/).
+Install Git and [Bun](https://bun.sh/) 1.4.0 or newer.
 
 macOS and Linux (Bash):
 

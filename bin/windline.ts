@@ -1,5 +1,13 @@
 #!/usr/bin/env bun
-import { runCli } from "../src/cli";
+export {};
+
+// Report unsupported Bun versions even if the frozen install failed before linking dependencies.
+if (!Bun.semver.satisfies(Bun.version, ">=1.4.0")) {
+  console.error(`Found Bun ${Bun.version}. Windline requires Bun 1.4.0 or newer. Upgrade Bun and rerun the installer.`);
+  process.exit(1);
+}
+
+const { runCli } = await import("../src/cli");
 
 let runtime = false;
 let rawConfig = false;
