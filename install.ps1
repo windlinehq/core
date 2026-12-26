@@ -96,7 +96,7 @@ try {
   $previousHome = $env:WINDLINE_HOME
   try {
     $env:WINDLINE_HOME = $homeDir
-    Invoke-Checked $bun @('-e', 'import { ensureHome } from "./src/home.ts"; await ensureHome(process.env.WINDLINE_HOME!);')
+    Invoke-Checked $bun @('-e', 'import { ensureHome } from ''./src/home.ts''; await ensureHome(process.env.WINDLINE_HOME!);')
   } finally {
     if ($null -eq $previousHome) { Remove-Item Env:WINDLINE_HOME -ErrorAction SilentlyContinue }
     else { $env:WINDLINE_HOME = $previousHome }
