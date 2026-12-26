@@ -316,7 +316,7 @@ directory.
 A plugin may declare optional own `unload()` and `run(invocation)` functions on
 its `PluginDefinition`.
 
-When Core invokes `run(invocation)`, `invocation` includes `{ args, userId, token, context, cli? }`.
+When Core invokes `run(invocation)`, `invocation` includes `{ args, userId, token, context, cli?, setupConfig? }`.
 The optional `cli` field (`PluginCliHost` in `@windline/sdk`) provides shared
 terminal helpers: `interactive`, `ui`, `io`, `prompts`, `parseHelpTopic`,
 `renderHelp`, `browseMenu`, `withProgress`, `terminalLine`, `badge`,
@@ -335,6 +335,24 @@ network listeners, open upstream event streams, or run background schedulers
 should check `context.cliInvocation` in `init` so CLI invocations do not collide
 with or duplicate work owned by a running runtime, while keeping `run()` and
 cleanup hooks operational.
+
+### Guided setup
+
+To offer `windline plugin <name> setup`, add `setup` to the plugin's own
+command list and handle it in `run`. Core passes the arguments through as
+for any other plugin command. Render help before reading input. Ask questions
+only when `cli?.interactive` is true and show what will change before asking
+for confirmation. Use `cli.prompts.password` for secret input and store a
+reference to the secret in configuration.
+
+The local CLI supplies an optional `invocation.setupConfig` for the duration
+of `run`. Check for it before creating secrets or starting other work that
+depends on the save. Use `await invocation.setupConfig.patch(changes)` to
+save the plugin's own settings together. See
+[Plugin setup commands](CONFIGURATION.md#plugin-setup-commands) for field
+declarations, permission checks and handling concurrent edits.
+
+### Core events
 
 Core emits three built-in lifecycle events with payload
 `{ plugin, scopes, severity: "fatal" | "minor", reason }`:
