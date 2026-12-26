@@ -20,8 +20,8 @@ import { createConfigContexts } from "./config-contexts";
 import { editConfigPath, readConfigPath, snapshotPath } from "./config-path";
 import { patchConfig, type NestedEdit } from "./config-edit";
 import { errorMessage } from "./errors";
-import { editableConfigKeys, editableConfigPatch, editableConfigValues, configKeyIsLive, publicEditableConfigSchema } from "./config-view";
-import type { PermissionsStore } from "./permissions-store";
+import { configKeyAllowsSetup, configKeyIsLive, editableConfigKeys, editableConfigPatch, editableConfigValues, publicEditableConfigSchema } from "./config-view";
+import { ROOT_USER_ID, type PermissionsStore } from "./permissions-store";
 import type { TokenManager } from "./tokens";
 import { validateJsonSchema } from "./schema";
 
@@ -587,13 +587,61 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
     });
   }
 
-  // Both writers run in the same queue. Recheck authority after async plugin
+  function setupConfig(name: string, token: string, isInvocationActive: () => boolean): { patch(input: ConfigPatch): Promise<void> } {
+    const plugin = plugins.get(name);
+    if (!plugin) throw new NativeError("Plugin configuration is unavailable.");
+    const revision = plugin.revision;
+    const user = options.store.resolvePrincipal(plugin.principal);
+    return objectFreeze({
+      __proto__: null,
+      async patch(input: ConfigPatch): Promise<void> {
+        if (transaction.getStore()?.active) throw new NativeError("Cannot edit config from a config transaction.");
+        const authorize = () => {
+          if (!isInvocationActive()) throw new NativeError("Plugin setup invocation has ended.");
+          if (verifyPermission(plugin, token, name, "read") !== ROOT_USER_ID ||
+              verifyPermission(plugin, token, name, "write") !== ROOT_USER_ID ||
+              options.store.resolvePrincipal(plugin.principal) !== user) {
+            throw new NativeError("Permission denied.");
+          }
+        };
+        authorize();
+        let clean: ConfigRecord;
+        try {
+          clean = copyJsonRecord(input, "Config patch");
+        } catch {
+          throw new NativeError("Invalid setup config patch.");
+        }
+        const editable = new Set(editableConfigKeys(plugin.schema));
+        const keys = objectKeys(clean);
+        if (keys.some(key => !editable.has(key) && !configKeyAllowsSetup(plugin.schema, key))) {
+          throw new NativeError("Config field is not editable through CLI setup.");
+        }
+        await enqueue(async () => {
+          authorize();
+          await reconcileDisk();
+          authorize();
+          if (revision !== plugin.revision || keys.some(key => !isEqual(plugin.active[key], plugin.stored[key]))) {
+            throw new NativeError("Config revision is stale. Reload and retry setup.");
+          }
+          await savePatch(plugin, clean, authorize, { redactErrors: true });
+        });
+      },
+    });
+  }
+
+  // Writers run in the same queue. Recheck authority after async plugin
   // validation, immediately before the synchronous compare-and-replace.
   async function savePatch(
-    plugin: ConfigPlugin, clean: ConfigRecord, authorize: () => void, edit?: NestedEdit,
+    plugin: ConfigPlugin, clean: ConfigRecord, authorize: () => void,
+    { edit, redactErrors = false }: { edit?: NestedEdit; redactErrors?: boolean } = {},
   ): Promise<boolean> {
     const next = applyPatch(plugin.stored, clean);
-    await validateCandidate(plugin, next);
+    try {
+      await validateCandidate(plugin, next);
+    } catch (error) {
+      if (redactErrors) throw new ConfigValidationError("Setup config validation failed.");
+      throw error;
+    }
     ensureRunning(plugin);
     authorize();
     if (isEqual(next, plugin.stored)) return false;
@@ -601,7 +649,8 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
       patchConfig(path, plugin.name, plugin.stored, clean as ConfigPatch, edit);
     } catch (error) {
       try { await reconcileDisk(); } catch {}
-      throw new NativeError(safeFailure(error, "Cannot save config.toml."));
+      const fallback = "Cannot save config.toml.";
+      throw new NativeError(redactErrors ? fallback : safeFailure(error, fallback));
     }
     let candidate: object;
     try {
@@ -637,7 +686,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
       authorize();
       const patch = editConfigPath(plugin.stored, parts, value, change?.ifAbsent);
       if (!objectKeys(patch).length) return false;
-      return savePatch(plugin, patch, authorize, parts.length > 1 ? { parts, value } : undefined);
+      return savePatch(plugin, patch, authorize, parts.length > 1 ? { edit: { parts, value } } : undefined);
     });
   }
 
@@ -816,6 +865,7 @@ export function createConfigRuntime(options: ConfigRuntimeOptions) {
 
   return {
     registerPlugin,
+    setupConfig,
     refresh,
     startWatching,
     close,

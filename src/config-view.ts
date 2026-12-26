@@ -129,6 +129,13 @@ export function configKeyIsLive(schema: JsonSchema | undefined, key: string): bo
   return windlineMetadata(property)?.live === true;
 }
 
+export function configKeyAllowsSetup(schema: JsonSchema | undefined, key: string): boolean {
+  if (schema === undefined) return false;
+  const properties = propertySchemas(schema);
+  const property = properties && field(properties, key);
+  return field(windlineMetadata(property), "setup") === true;
+}
+
 function referencedDefinitionNames(value: unknown, names: Set<string>, seen = new Set<object>()): boolean {
   if (value === null || typeof value !== "object") return true;
   if (seen.has(value)) return true;

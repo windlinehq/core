@@ -1,4 +1,4 @@
-import type { ConfigExtension, ConfigHandle } from "./config.js";
+import type { ConfigExtension, ConfigHandle, ConfigPatch } from "./config.js";
 import type { EventScopeRef, ScopeRef } from "./catalog.js";
 import type { PluginCliHost } from "./cli.js";
 
@@ -311,6 +311,8 @@ export interface PluginRunInvocation {
   readonly context: PluginContext;
   /** Host-provided CLI helpers when invoked through a supporting Core host. */
   readonly cli?: PluginCliHost;
+  /** Save this plugin's setup fields during a local CLI run. */
+  readonly setupConfig?: { patch(input: ConfigPatch): Promise<void> };
 }
 
 export interface PluginContext {

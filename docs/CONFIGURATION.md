@@ -284,6 +284,37 @@ slices against manifest schemas. `windline schema` prints full manifest schemas 
 operators, including file-only fields. A running Core notices manual and CLI edits through its
 file watcher.
 
+### Plugin setup commands
+
+A plugin's `run` entry point receives `setupConfig` when Core dispatches a
+local CLI plugin command, including through the interactive menu. It can
+patch that plugin's client-editable fields and top-level fields explicitly
+marked `"x-windline": { "setup": true }`. For example, declare a file-only
+secret reference with `writeOnly: true` and `setup: true`, then save the
+reference returned by the secret provider.
+
+```ts
+async function run({ setupConfig }: PluginRunInvocation) {
+  if (!setupConfig) throw new Error("Run setup from the local Windline CLI.");
+  const tokenSecret = await configureSecretReference();
+  await setupConfig.patch({ tokenSecret });
+}
+```
+
+The patch returns no config values. Omitted keys stay untouched, and `null`
+removes a key. Setup metadata does not grant public editing or context
+override access. The usual validation and live-update rules apply. Setup
+validation errors omit details that could contain file-only values.
+
+Core checks the root CLI token and, when the plugin principal is bound to an
+account, that account's config read and write permissions. Core rechecks
+access before saving and rejects a changed binding. The patch uses the
+revision from when `run` began and rejects changes to fields that already
+differ between the stored and active configuration. Submit related fields
+together in one patch. If setup reports a stale revision, restart the
+command with the current configuration. Await the patch inside `run` so it
+completes before the capability expires.
+
 ## Config contexts in SDK 0.3.2
 
 A plugin can create a named set of overrides and activate it around a callback.

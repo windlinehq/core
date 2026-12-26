@@ -34,6 +34,8 @@ export interface ConfigOption {
 /** x-windline metadata on an individual top-level JSON Schema property. */
 export interface ConfigField {
   readonly editable?: boolean;
+  /** Allow this field in a local CLI setup patch. */
+  readonly setup?: boolean;
   readonly live?: boolean;
   /** Allow execution-local overrides. Requires editable and live. */
   readonly contextual?: boolean;

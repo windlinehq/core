@@ -844,6 +844,7 @@ export async function startCore(options: StartCoreOptions = {}) {
       if (!plugin.run) throw new NativeError(`Plugin ${jsonStringify(name)} does not define a run command.`);
       const token = tokens.ensureRootCliToken();
       const hostCli = cli ?? createPluginCliHost();
+      let running = true;
       const invocation: PluginRunInvocation = objectFreeze({
         __proto__: null,
         args: objectFreeze([...args]),
@@ -851,9 +852,15 @@ export async function startCore(options: StartCoreOptions = {}) {
         token,
         context: plugin.context,
         cli: hostCli,
+        ...(cliInvocation ? { setupConfig: configRuntime.setupConfig(name, token, () => running) } : {}),
       }) as PluginRunInvocation;
-      const exitCode = await plugin.run(invocation);
-      return typeof exitCode === "number" ? exitCode : 0;
+      try {
+        const result = plugin.run(invocation);
+        const exitCode = result === undefined || typeof result === "number" ? result : await result;
+        return typeof exitCode === "number" ? exitCode : 0;
+      } finally {
+        running = false;
+      }
     },
     stop() {
       if (stopPromise) return stopPromise;
