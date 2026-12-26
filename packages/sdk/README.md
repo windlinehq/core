@@ -16,6 +16,17 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Guided plugin setup in 0.7.2
+
+During a local CLI command, a plugin can use
+`await invocation.setupConfig.patch(changes)` to save its own editable
+settings and top-level fields marked `"x-windline": { "setup": true }`.
+Check that `invocation.setupConfig` is available before asking for input.
+Older hosts and programmatic runs may omit it. Core rejects the save if
+the settings changed while the operator was answering prompts.
+See [plugin setup commands](https://github.com/windlinehq/core/blob/main/docs/CONFIGURATION.md#plugin-setup-commands)
+for permissions and examples.
+
 ## Session ownership in 0.7.1
 
 Agent providers can implement `transferSession(sessionId, newOwnerUserId, { delegation })`.
