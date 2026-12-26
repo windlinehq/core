@@ -37,7 +37,7 @@ export const sections: { title: string; commands: Command[] }[] = [
       { name: "enable", hint: "Enable a plugin, now or on next start", fields: ["plugin"] },
       { name: "disable", hint: "Disable a plugin, now or on next start", fields: ["plugin"] },
       { name: "reload", hint: "Reload a plugin in the running runtime", fields: ["plugin"] },
-    ], tip: "Use windline plugin <name-or-shortname> [args...] to run a plugin directly." },
+    ], tip: "Run windline plugin <name-or-shortname> --help for commands.\nFor guided setup, try windline plugin <name-or-shortname> setup if listed." },
     { name: "config", hint: "View, edit or validate config.toml", actions: [
       { name: "show", hint: "Print the file or one plugin table", optional: "[plugin]" },
       { name: "validate", hint: "Check syntax and plugin schemas" },

@@ -374,6 +374,32 @@ It refuses to overwrite any existing `plugins/<name>` path and makes sure
 reserved for staging and skipped during discovery. Check `windline plugin list`
 and `windline config validate` before starting or restarting Windline.
 
+## Guided plugin setup
+
+Run `windline plugin <name> --help` to see whether an installed plugin
+offers `setup`. For example, to configure Discord from a terminal with
+the Discord and Agent plugins installed, run
+
+```sh
+windline plugin discord setup --help
+windline plugin discord setup
+windline config validate
+```
+
+Each plugin chooses its own questions. Use the masked prompt for a new
+credential or select an existing secret when offered. Keep tokens out of
+command arguments. Review the proposed changes before saving.
+
+For a local chat account, set up the inference provider first (for example,
+`windline plugin codex setup`), then run `windline plugin agent setup` to
+choose a default model. If the person needs a Core account, create one
+with `windline user create <id>`. Use `windline plugin localauth setup` to
+link their login and `windline plugin ui setup` to grant chat access.
+
+Follow the plugin's instructions for changes that need a reload. If the
+runtime is running, use `windline plugin reload <name>`. Otherwise, the
+next start picks up the saved settings.
+
 ## Running plugins
 
 `plugin <name-or-shortname>` and `plugin run <canonical-name>` start core on

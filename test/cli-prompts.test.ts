@@ -51,6 +51,8 @@ test("help works at every level without a home and invalid actions show nearby c
     const top = await invoke(home, ["-h"]);
     expect(top.out[0]).toContain("Plugins & configuration");
     expect(top.out[0]).toContain("windline <command> --help");
+    const plugins = await invoke(home, ["plugin", "--help"]);
+    expect(plugins.out[0]).toContain("windline plugin <name-or-shortname> setup");
     const group = await invoke(home, ["user", "--help"]);
     expect(group.out[0]).toContain("windline user create <id>");
     expect(group.out[0]).not.toContain("windline runtime");
@@ -118,11 +120,15 @@ test("plugin selection skips rejected manifests and passes through plugin help f
     await ensureHome(home);
     await writePlugin(home, "broken", { name: "mismatch" });
     await writePlugin(home, "ready", { shortname: "r" }, `
-      export default { init() {}, run({ args }) { return args[0] === "--help" ? 7 : 5; } };
+      export default { init() {}, run({ args }) {
+        if (args.join(" ") === "setup --help") return 8;
+        return args[0] === "--help" ? 7 : 5;
+      } };
     `);
     const run = await invoke(home, ["plugin", "run"], ["ready"]);
     expect(run.selections).toEqual([["ready"]]);
     expect(run.code).toBe(5);
+    expect((await invoke(home, ["plugin", "r", "setup", "--help"])).code).toBe(8);
     for (const args of [["plugin", "r", "--help"], ["plugin", "run", "ready", "--help"]]) {
       expect((await invoke(home, args)).code).toBe(7);
     }
