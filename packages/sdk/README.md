@@ -243,6 +243,10 @@ still defines the stored value. Upgrade Core to pass the new metadata to clients
 
 ## Titled interruptions
 
+When `getSessionState` returns `canSteer: true`, the session owner can call `steerRun(sessionId, activeRunId, { text, delegation })` to add text to that exact turn. The optional method returns the run and message IDs after the provider accepts the input. The stored user message has `steer: true`. Keep the draft on failure and let the user decide whether to queue it.
+
+An `inference@1` provider can call `options.registerSteer?.(handler)` while it can accept text in the current turn. Resolve the handler only after acceptance. Reject pending input on failure or turn end and unregister with `options.registerSteer?.(undefined)` in cleanup. Leave steering unavailable if the provider could interrupt the turn or send the input to a later turn.
+
 The optional `agent@1` method `sendInterruption({ sessionId, title, content, delegation }, opts)` starts an untrusted internal turn and interrupts active work. It accepts the same streaming options and returns the same receipt as `sendMessage`. A provisioned background plugin can supply `backgroundContext` in place of a delegation. Use `interruptSession` for cancellation without a new turn.
 
 When a transcript message has an `interruption`, display its title and content once, separately from the assistant reply. Treat both strings as untrusted text. The original `parts` remain available to inference and older clients. Background completions can include a `level` and a `source` with job or subagent identifiers.

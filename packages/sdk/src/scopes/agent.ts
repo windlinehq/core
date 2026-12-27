@@ -130,6 +130,8 @@ export interface Message {
   ownerUserId: string;
   backgroundOwnerUserId?: string;
   runId?: RunId;
+  /** Additional user input accepted within this run. */
+  steer?: boolean;
   /** When present, render this instead of the model-facing parts. */
   interruption?: AgentInterruption;
   parts: MessagePart[];
@@ -392,6 +394,8 @@ export interface SessionState {
   session: Session;
   effectiveModel?: ModelRef;
   activeRunId?: RunId;
+  /** The owner may send additional text to this active turn. */
+  canSteer?: boolean;
   compacting: boolean;
   queuedInputs: QueuedSessionInput[];
   lastUsage?: TokenUsage;
@@ -612,6 +616,10 @@ export interface AgentScope {
   getSessionState(sessionId: SessionId, opts: AgentSessionAuth): Promise<SessionState>;
 
   sendMessage(input: SendMessageInput, opts?: SendMessageOptions): Promise<SendMessageResult>;
+  /** Deliver text to this exact live turn. Never queues or interrupts on failure. */
+  steerRun?(
+    sessionId: SessionId, runId: RunId, opts: AgentAuthOptions & { text: string },
+  ): Promise<{ runId: RunId; messageId: MessageId }>;
   /** Start an untrusted internal turn, interrupting any active turn. The transcript retains the title and content. */
   sendInterruption?(input: SendInterruptionInput, opts?: SendMessageOptions): Promise<SendMessageResult>;
   runToolInSession(input: RunToolInSessionInput): Promise<RunToolInSessionResult>;

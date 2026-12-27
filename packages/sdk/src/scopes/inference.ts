@@ -284,6 +284,12 @@ export interface InferenceRunRequest {
 }
 
 export interface InferenceRunOptions {
+  /**
+   * Register only while this exact turn accepts additional user text. Resolve
+   * once accepted, reject on failure, and unregister with undefined on exit.
+   * Never start another turn or interrupt the current one to emulate steering.
+   */
+  registerSteer?: (handler: ((text: string) => Promise<void>) | undefined) => void;
   tools?: InferenceToolBridge;
   /**
    * Ask the caller to approve one native operation. Only an explicit true grants consent.

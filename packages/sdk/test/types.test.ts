@@ -15,6 +15,7 @@ import type {
   ContextScopeProvider,
   DeliveryMode,
   IconData,
+  InferenceRunOptions,
   InferenceRunRequest,
   InferenceScopeProvider,
   ModelInfo,
@@ -47,6 +48,13 @@ const _checkInferenceProvider: AssertAssignable<InferenceScopeProvider, ScopeImp
 const _checkToolsProvider: AssertAssignable<ToolsScopeProvider, ScopeImplementation> = true;
 const _checkSecretProvider: AssertAssignable<SecretScopeProvider, ScopeImplementation> = true;
 const _checkAgentProvider: AssertAssignable<AgentScopeProvider, ScopeImplementation> = true;
+const _optionalSteer: AssertAssignable<undefined, AgentScope["steerRun"]> = true;
+const _steerInput: Parameters<NonNullable<AgentScope["steerRun"]>> = [
+  "session", "run", { delegation: "proof", text: "Use the staging database." },
+];
+const _registerSteer: NonNullable<InferenceRunOptions["registerSteer"]> = (handler) => {
+  if (handler) void handler("Use the staging database.");
+};
 const _optionalInterruption: AssertAssignable<undefined, AgentScope["sendInterruption"]> = true;
 const _interruptionInput: Parameters<NonNullable<AgentScope["sendInterruption"]>>[0] = {
   sessionId: "parent", title: "Review finished", content: "Two changes requested.", delegation: "proof",
