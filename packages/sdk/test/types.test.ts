@@ -242,6 +242,14 @@ test("config extensions describe options and actions without providing a scope",
     { control: "models", options: "modelKeys" },
     { control: "tools", options: "toolNames" },
   ];
+  const _collections = [
+    { control: "json", collection: { itemTitle: "Route", labelFields: ["spaceId", "senderId"] } },
+    { collection: { itemTitle: "Channel", keyTitle: "Channel ID", defaultsKey: "*" }, options: "channels.{key}" },
+    { control: "session" },
+    { lines: true },
+    // @ts-expect-error A collection needs a singular item title.
+    { collection: { keyTitle: "Channel ID" } },
+  ] satisfies ConfigField[];
   const plugin: PluginDefinition = {
     init(context) {
       const initial = context.config.get();

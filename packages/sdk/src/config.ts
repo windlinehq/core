@@ -31,7 +31,19 @@ export interface ConfigOption {
   readonly supportsFast?: boolean;
 }
 
-/** x-windline metadata on an individual top-level JSON Schema property. */
+/** Disclosure rows for a string-keyed map or an ordered array of objects. */
+export interface ConfigCollection {
+  /** Singular noun used by Add and Remove. */
+  readonly itemTitle: string;
+  /** Label for manual key entry on a map. */
+  readonly keyTitle?: string;
+  /** Reserved map property whose fields supply defaults for other entries. */
+  readonly defaultsKey?: string;
+  /** Array item properties that identify the row, in display order. */
+  readonly labelFields?: readonly string[];
+}
+
+/** x-windline metadata. Edit permissions and live updates apply at the top level. */
 export interface ConfigField {
   readonly editable?: boolean;
   /** Allow this field in a local CLI setup patch. */
@@ -40,7 +52,12 @@ export interface ConfigField {
   /** Allow execution-local overrides. Requires editable and live. */
   readonly contextual?: boolean;
   /** model selects one value. models and tools select arrays of option values. */
-  readonly control?: "duration" | "path" | "multiline" | "select" | "multiselect" | "model" | "models" | "tools" | "json";
+  readonly control?: "duration" | "path" | "multiline" | "select" | "multiselect" | "model" | "models" | "tools" | "session" | "json";
+  /** Prefer structured entries over the fallback control. */
+  readonly collection?: ConfigCollection;
+  /** Edit an array of single-line strings as one entry per line. */
+  readonly lines?: boolean;
+  /** A nested collection can use {key} for the containing entry's key. */
   readonly options?: string;
   readonly group?: string;
   readonly unit?: string;
