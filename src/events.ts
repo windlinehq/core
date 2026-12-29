@@ -11,6 +11,7 @@ import {
   type EditorDraft,
 } from "./event-patch";
 import { compileJsonSchema, type CompiledJsonSchema } from "./schema";
+import { errorMessage } from "./errors";
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 30_000;
 
@@ -220,15 +221,6 @@ export function readEditableFields(provides: ScopeRef[], definition: object): Ed
     append(compiled, objectFreeze({ __proto__: null, key, allowed }));
   }
   return compiled;
-}
-
-function errorMessage(error: unknown): string {
-  if (typeof error === "string") return error;
-  try {
-    const message = (error as { message?: unknown } | null)?.message;
-    if (typeof message === "string") return message;
-  } catch {}
-  return "Unknown error.";
 }
 
 function reportHookFailure(hook: RegisteredHook, stage: string) {
