@@ -707,6 +707,23 @@ export async function startCore(options: StartCoreOptions = {}) {
   const hostTokens = createHostTokensHandle({ store, tokens, checkRunning });
   configRuntime.startWatching();
 
+  async function takeDownPlugin(name: string, reason: unknown, kind: "crash" | "unload"): Promise<void> {
+    const message = errorMessage(reason);
+    checkAcceptingWork();
+    if (!started.has(name) || takingDown.has(name)) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
+    takingDown.add(name);
+    return serializeMutation(async () => {
+      try {
+        checkRunning();
+        const plugin = started.get(name);
+        if (!plugin) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
+        await takeDownStarted(plugin, message, kind);
+      } finally {
+        takingDown.delete(name);
+      }
+    });
+  }
+
   return {
     home,
     dbPath: store.dbPath,
@@ -893,21 +910,8 @@ export async function startCore(options: StartCoreOptions = {}) {
       });
       return stopPromise;
     },
-    async unload(name: string, reason: unknown = "Plugin unloaded.") {
-      const message = errorMessage(reason);
-      checkAcceptingWork();
-      if (!started.has(name) || takingDown.has(name)) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
-      takingDown.add(name);
-      return serializeMutation(async () => {
-        try {
-          checkRunning();
-          const plugin = started.get(name);
-          if (!plugin) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
-          await takeDownStarted(plugin, message, "unload");
-        } finally {
-          takingDown.delete(name);
-        }
-      });
+    unload(name: string, reason: unknown = "Plugin unloaded.") {
+      return takeDownPlugin(name, reason, "unload");
     },
     async mia(name: string, reason: unknown) {
       const message = errorMessage(reason);
@@ -917,21 +921,8 @@ export async function startCore(options: StartCoreOptions = {}) {
       if (!plugin) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
       await emitMia(name, message);
     },
-    async crash(name: string, reason: unknown) {
-      const message = errorMessage(reason);
-      checkAcceptingWork();
-      if (!started.has(name) || takingDown.has(name)) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
-      takingDown.add(name);
-      return serializeMutation(async () => {
-        try {
-          checkRunning();
-          const plugin = started.get(name);
-          if (!plugin) throw new NativeError(`No started plugin named ${jsonStringify(name)}.`);
-          await takeDownStarted(plugin, message, "crash");
-        } finally {
-          takingDown.delete(name);
-        }
-      });
+    crash(name: string, reason: unknown) {
+      return takeDownPlugin(name, reason, "crash");
     },
   };
 }
