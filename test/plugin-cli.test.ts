@@ -149,12 +149,11 @@ test("formatting and error helpers escape terminal control characters and respec
     "No items. Try windline plugin demo item list.",
   );
 
-  const out: string[] = [];
   const err: string[] = [];
   const host = createPluginCliHost({
     interactive: false,
     ui,
-    io: { out: (line) => out.push(line), err: (line) => err.push(line) },
+    io: { out: () => {}, err: (line) => err.push(line) },
   });
   expect(Object.isFrozen(host)).toBe(true);
   expect(host.printError(new PromptCancelled("Cancelled."))).toBe(130);
@@ -320,8 +319,7 @@ test("Core sets context.cliInvocation only for CLI plugin dispatches (direct, me
       };
 
     const out: string[] = [];
-    const err: string[] = [];
-    const io = { out: (line: string) => out.push(line), err: (line: string) => err.push(line) };
+    const io = { out: (line: string) => out.push(line), err: () => {} };
     const ui = plainUi();
 
     // 1. Direct plugin command
