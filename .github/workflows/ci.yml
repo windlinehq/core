@@ -88,8 +88,9 @@ jobs:
         run: bun run typecheck
 
       - name: Run tests
-        run: bun test
+        run: bun test --parallel=3 --no-isolate
 
       - name: Verify SDK tarball
         working-directory: packages/sdk
-        run: npm pack --dry-run
+        # Build SDK already ran the build invoked by prepack.
+        run: npm pack --dry-run --ignore-scripts
