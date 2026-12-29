@@ -16,6 +16,32 @@ Or with npm:
 npm install @windline/sdk
 ```
 
+## Collection settings in 0.7.3
+
+Add `collection` inside a field's `x-windline` metadata to edit repeated
+objects in Settings. Keep `control: "json"` as a fallback for older clients.
+The stored value and Core's revision checks stay the same.
+
+```json
+{
+  "editable": true,
+  "control": "json",
+  "collection": { "itemTitle": "Route", "labelFields": ["spaceId", "senderId"] }
+}
+```
+
+Arrays use the object schema in `items`. Maps use an object schema in
+`additionalProperties` or a single `patternProperties` rule. Set `keyTitle`
+for manual entry and `options` for labels and suggested IDs. In a nested map,
+`"options": "channels.{key}"` selects the containing entry's option list,
+such as `channels.123`. IDs stay strings.
+
+To support inheritance, declare a fixed property such as `"*"` in
+`properties` and set `collection.defaultsKey` to its name. An absent override
+inherits the matching field. Explicit false and empty text remain overrides.
+Use `control: "session"` on a session ID string inside an entry, or
+`lines: true` on a top-level list of single-line strings.
+
 ## Guided plugin setup in 0.7.2
 
 During a local CLI command, a plugin can use
