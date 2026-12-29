@@ -11,6 +11,7 @@ permissions:
 jobs:
   install:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -62,6 +63,12 @@ jobs:
         working-directory: packages/sdk
         run: npm pack --dry-run --offline --no-update-notifier
 
+      - name: Typecheck SDK
+        run: bun run --cwd packages/sdk typecheck
+
+      - name: Typecheck core
+        run: bun run typecheck
+
   test:
     strategy:
       fail-fast: false
@@ -69,6 +76,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,12 +98,6 @@ jobs:
 
       - name: Build SDK
         run: bun run build:sdk
-
-      - name: Typecheck SDK
-        run: bun run --cwd packages/sdk typecheck
-
-      - name: Typecheck core
-        run: bun run typecheck
 
       - name: Run tests
         run: bun run test/parallel.ts
