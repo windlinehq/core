@@ -30,12 +30,12 @@ async function withInstallHome(run: (home: string, repo: string) => Promise<void
       await writeFile(new URL("./imported", import.meta.url), "");
       export default { init() {} };
     `);
-    git(repo, "init", "--template=");
     await run(home, repo);
   });
 }
 
 function commitFixture(repo: string) {
+  git(repo, "init", "--template=");
   git(repo, "add", "--", ".");
   git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture", "-c", "commit.gpgsign=false",
     "commit", "-m", "Add plugin fixture");
@@ -287,7 +287,6 @@ test.each([
 
 test("reports clone failure and removes staging", async () => {
   await withInstallHome(async (home, repo) => {
-    await rm(join(repo, ".git"), { recursive: true });
     const result = await cli(home, "plugin", "install", repo);
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain("Cannot clone plugin source.");
@@ -466,6 +465,7 @@ test("copy preserves legacy SDK links, excludes local dependencies and skips lif
       import { scopes } from "@windline/sdk";
       if (!scopes.length) throw new Error("Missing SDK scopes");
     `);
+    await mkdir(join(repo, ".git"));
     await mkdir(join(repo, "nested", "node_modules"), { recursive: true });
     await writeFile(join(repo, "nested", "node_modules", "stale"), "");
     await writeFile(join(repo, "nested", ".git"), "gitdir: /elsewhere");
@@ -546,7 +546,7 @@ test.each(["--git", "--copy"])("%s rolls back failed dependency installs", async
     await writeFile(join(repo, "package.json"), JSON.stringify({
       name: "fixture", dependencies: { missing: "link:./absent" },
     }));
-    commitFixture(repo);
+    if (flag === "--git") commitFixture(repo);
     const result = await cli(home, "plugin", "install", flag, repo);
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain("Cannot install plugin dependencies");

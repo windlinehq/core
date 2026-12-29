@@ -135,7 +135,7 @@ test("all commands keep today's text with an injected non-TTY UI", async () => {
   await withTempHome(async (home) => {
     await prepareHome(home);
     const repo = await createRepo(home);
-    const { ui } = makeUi(false);
+    const { ui, stderr } = makeUi(false);
     expect(ui.color).toBe(false);
     expect(ui.animate).toBe(false);
 
@@ -163,13 +163,10 @@ test("all commands keep today's text with an injected non-TTY UI", async () => {
       [["unknown"], 2, [], [usage]],
     ];
 
-    await withFakeGit(home, "await Bun.sleep(300);", async () => {
-      for (const [args, code, out, err] of checks) {
-        const result = await invoke(args, home, ui);
-        expect(result).toEqual({ code, out, err });
-        expect(JSON.stringify(result)).not.toContain("\u001b");
-      }
-    });
+    for (const [args, code, out, err] of checks) {
+      expect(await invoke(args, home, ui)).toEqual({ code, out, err });
+    }
+    expect(stderr.text()).toBe("");
   });
 });
 
@@ -237,7 +234,7 @@ test("raw config and schema output stays byte-identical in styled mode", async (
       const plainResult = await invoke(args, home, plain);
       const styledResult = await invoke(args, home, styled);
       expect(styledResult).toEqual(plainResult);
-      expect(JSON.stringify(styledResult)).not.toContain("\u001b");
+      expect([...styledResult.out, ...styledResult.err].join("\n")).not.toContain("\u001b");
     }
   });
 });
@@ -277,7 +274,7 @@ test("styled install updates a long safe label and prints a green success line",
 test("styled clone errors escape Git controls after clearing the spinner", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    const repo = await createRepo(home);
+    const repo = join(home, "source");
     const { ui, stderr } = makeUi(true);
     const out: string[] = [];
     const err: string[] = [];
@@ -304,7 +301,7 @@ test("styled clone errors escape Git controls after clearing the spinner", async
 test("styled stalled install reports its phase and clears the spinner", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    const repo = await createRepo(home);
+    const repo = join(home, "source");
     const { ui, stderr } = makeUi(true);
     const out: string[] = [];
     const err: string[] = [];
