@@ -88,7 +88,7 @@ jobs:
         run: bun run typecheck
 
       - name: Run tests
-        run: bun test --parallel=3 --no-isolate
+        run: bun run test/parallel.ts
 
       - name: Verify SDK tarball
         working-directory: packages/sdk
