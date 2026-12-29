@@ -2,10 +2,28 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { expect } from "bun:test";
 import { startCore, type StartCoreOptions } from "@windline/core";
-import type { PluginManifest } from "@windline/sdk";
+import type { PluginContext, PluginManifest } from "@windline/sdk";
 
 type Start = (options?: Omit<StartCoreOptions, "home">) => ReturnType<typeof startCore>;
+
+export const contextPluginSource = `
+  export let context;
+  export default { init(value) { context = value; } };
+`;
+
+export async function withCore<T>(
+  options: StartCoreOptions,
+  run: (core: Awaited<ReturnType<typeof startCore>>) => T | Promise<T>,
+): Promise<T> {
+  const core = await startCore(options);
+  try {
+    return await run(core);
+  } finally {
+    await core.stop();
+  }
+}
 
 export async function withTempHome(run: (home: string, start: Start) => Promise<void>): Promise<void> {
   // Import fixtures under the same path as the manifest loader, even when
@@ -51,4 +69,10 @@ export async function writePlugin(
 
 export function loadPlugin(directory: string) {
   return import(pathToFileURL(join(directory, "main.ts")).href);
+}
+
+export async function pluginContext(directory: string): Promise<PluginContext> {
+  const { context } = await loadPlugin(directory);
+  expect(context).toBeDefined();
+  return context;
 }

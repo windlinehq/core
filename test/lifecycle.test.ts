@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { startCore } from "@windline/core";
-import { withTempHome, writePlugin } from "./plugin-fixtures";
-
-function loadPlugin(directory: string) {
-  return import(pathToFileURL(join(directory, "main.ts")).href);
-}
+import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 test.each(["crash", "unload"] as const)("an unrelated install leaves a provider stopped after %s", async action => {
   await withTempHome(async (home, start) => {

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { PluginContext } from "@windline/sdk";
 import {
   coreDbPath,
   decodeUserIdSegment,
@@ -10,34 +9,9 @@ import {
   isValidPermissionNode,
   mintTokenPermissionNode,
   nodeMatches,
-  startCore,
-  type StartCoreOptions,
 } from "../src/index";
 import { openPermissionsStore } from "../src/permissions-store";
-import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
-
-async function withCore<T>(
-  options: StartCoreOptions,
-  run: (core: Awaited<ReturnType<typeof startCore>>) => T | Promise<T>,
-): Promise<T> {
-  const core = await startCore(options);
-  try {
-    return await run(core);
-  } finally {
-    await core.stop();
-  }
-}
-
-const contextPlugin = `
-  export let context;
-  export default { init(value) { context = value; } };
-`;
-
-async function pluginContext(directory: string): Promise<PluginContext> {
-  const { context } = await loadPlugin(directory);
-  expect(context).toBeDefined();
-  return context;
-}
+import { contextPluginSource as contextPlugin, pluginContext, withCore, withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("encodes and decodes user id segments canonically and rejects invalid or non-canonical inputs", () => {
   expect(encodeUserIdSegment("a@b")).toBe("a_40b");

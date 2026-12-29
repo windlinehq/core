@@ -3,31 +3,15 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MintedToken, PluginContext } from "@windline/sdk";
 import { runCli } from "../src/cli";
-import { startCore, type StartCoreOptions } from "../src/core";
-import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
-
-async function withCore<T>(
-  options: StartCoreOptions,
-  run: (core: Awaited<ReturnType<typeof startCore>>) => T | Promise<T>,
-): Promise<T> {
-  const core = await startCore(options);
-  try {
-    return await run(core);
-  } finally {
-    await core.stop();
-  }
-}
-
-const contextPlugin = `
-  export let context;
-  export default { init(value) { context = value; } };
-`;
-
-async function pluginContext(directory: string): Promise<PluginContext> {
-  const { context } = await loadPlugin(directory);
-  expect(context).toBeDefined();
-  return context;
-}
+import { startCore } from "../src/core";
+import {
+  contextPluginSource as contextPlugin,
+  loadPlugin,
+  pluginContext,
+  withCore,
+  withTempHome,
+  writePlugin,
+} from "./plugin-fixtures";
 
 async function cli(home: string, ...args: string[]) {
   const out: string[] = [];

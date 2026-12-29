@@ -5,12 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "@windline/core";
 import type { CallInfo } from "@windline/sdk";
-import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
-
-const saveContext = `
-  export let context;
-  export default { init(value) { context = value; } };
-`;
+import { contextPluginSource as saveContext, loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 function writeEmitter(home: string) {
   return writePlugin(home, "provider", { provides: ["agent@1"] }, `
@@ -152,7 +147,6 @@ test("crashing the sole provider stops required consumers and leaves wanted cons
 
 test("config slices are isolated by plugin", async () => {
   await withTempHome(async (home) => {
-    // Schema validation is unbuilt. Check which slice each plugin gets.
     await writeFile(join(home, "config.toml"), '[first.settings]\nmode = "first"\n[second.settings]\nmode = "second"\n');
     const first = await writePlugin(home, "first", {}, saveContext);
     const second = await writePlugin(home, "second", {}, saveContext);

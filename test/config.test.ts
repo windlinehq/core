@@ -2,18 +2,8 @@ import { expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { startCore } from "@windline/core";
-import { withTempHome, writePlugin } from "./plugin-fixtures";
-
-const saveContext = `
-  export let context;
-  export default { init(value) { context = value; } };
-`;
-
-function loadPlugin(directory: string) {
-  return import(pathToFileURL(join(directory, "main.ts")).href);
-}
+import { contextPluginSource as saveContext, loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("creates a missing config.toml and gives plugins empty frozen records", async () => {
   await withTempHome(async (home) => {
