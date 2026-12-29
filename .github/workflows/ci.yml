@@ -11,6 +11,7 @@ permissions:
 jobs:
   install:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -29,6 +30,7 @@ jobs:
           grep -F 'requires Bun 1.4.0 or newer' installer.log
       - name: Reject older Bun before cloning on Windows
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           $env:WINDLINE_HOME = Join-Path $env:RUNNER_TEMP 'old-bun-home'
           try {
@@ -54,6 +56,19 @@ jobs:
           bun windline.ts --help
           git diff --exit-code -- ../bun.lock ../package.json
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify SDK tarball from the fresh checkout
+        working-directory: packages/sdk
+        run: npm pack --dry-run --offline --no-update-notifier
+
+      - name: Typecheck SDK
+        run: bun run --cwd packages/sdk typecheck
+
+      - name: Typecheck core
+        run: bun run typecheck
+
   test:
     strategy:
       fail-fast: false
@@ -61,6 +76,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,15 +99,5 @@ jobs:
       - name: Build SDK
         run: bun run build:sdk
 
-      - name: Typecheck SDK
-        run: bun run --cwd packages/sdk typecheck
-
-      - name: Typecheck core
-        run: bun run typecheck
-
       - name: Run tests
-        run: bun test
-
-      - name: Verify SDK tarball
-        working-directory: packages/sdk
-        run: npm pack --dry-run
+        run: bun run test/parallel.ts

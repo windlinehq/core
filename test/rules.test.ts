@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startCore } from "@windline/core";
 import type { CallInfo } from "@windline/sdk";
@@ -206,10 +206,10 @@ test("the repository tests use the core implementation", async () => {
 
   // Look for alternate startCore exports in literal imports. Fixture entry paths come from temporary homes.
   for (const root of ["src", "test", "packages"]) {
-    const directory = new URL(`../${root}/`, import.meta.url);
+    const directory = fileURLToPath(new URL(`../${root}/`, import.meta.url));
     for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
       if (entry.isDirectory()) continue;
-      expect(join(entry.parentPath, entry.name)).not.toMatch(/mock|fake|stub-core/i);
+      expect(relative(directory, join(entry.parentPath, entry.name))).not.toMatch(/(mock|fake|stub)[-_]?core/i);
       if (root !== "test" || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
       const imports = transpiler.scanImports(await readFile(join(entry.parentPath, entry.name), "utf8"));
       for (const { path } of imports) {

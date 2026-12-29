@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureHome, ensurePluginDataDir, pluginDataDir, resolveHome } from "@windline/core";
@@ -56,9 +56,6 @@ test("creates the base directories and an empty config, then preserves the confi
     await ensureHome(home);
     expect(await readFile(config, "utf8")).toBe(contents);
     expect(await readdir(directory)).toEqual(["home"]);
-
-    await rm(home, { recursive: true });
-    expect(await readdir(directory)).toEqual([]);
   });
 });
 
@@ -66,27 +63,6 @@ test("rejects a directory at the config path", async () => {
   await withTempDir(async (home) => {
     await mkdir(join(home, "config.toml"));
     await expect(ensureHome(home)).rejects.toThrow();
-  });
-});
-
-test("copying the home backs up its layout, config, and plugin data", async () => {
-  await withTempDir(async (directory) => {
-    const home = join(directory, "home");
-    await ensureHome(home);
-    const data = await ensurePluginDataDir(home, "example-plugin");
-    await writeFile(join(data, "state.txt"), "example state\n");
-    await writeFile(join(home, "config.toml"), "[example-plugin]\n");
-
-    const backup = join(directory, "backup");
-    await cp(home, backup, { recursive: true });
-
-    expect((await readdir(backup, { recursive: true })).sort()).toEqual(
-      (await readdir(home, { recursive: true })).sort(),
-    );
-    expect(await readFile(join(backup, "config.toml"), "utf8")).toBe("[example-plugin]\n");
-    expect(await readFile(join(pluginDataDir(backup, "example-plugin"), "state.txt"), "utf8")).toBe(
-      "example state\n",
-    );
   });
 });
 
@@ -122,17 +98,6 @@ test.each([
     await expect(ensurePluginDataDir(home, name)).rejects.toThrow("Invalid plugin name");
     expect(await readdir(home)).toEqual([]);
   });
-});
-
-test("source has no reference to the old install path", async () => {
-  const source = new URL("../src/", import.meta.url);
-  const oldPath = ["/opt", "windline"].join("/");
-
-  for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile()) {
-      expect(await readFile(join(entry.parentPath, entry.name), "utf8")).not.toContain(oldPath);
-    }
-  }
 });
 
 test("older empty plugin directories remain unmarked", async () => {

@@ -1,10 +1,11 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureHome, startCore } from "@windline/core";
-import { writeFakeGit } from "./git-fixtures";
+import { commitFixture, writeFakeGit } from "./git-fixtures";
 import { runCli } from "../src/cli";
 import * as homeDirs from "../src/home";
 import * as runtime from "../src/runtime";
@@ -12,33 +13,44 @@ import { parsePluginSource } from "../src/plugin-install";
 import { setPluginDisabled } from "../src/plugin-state";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
-function git(cwd: string, ...args: string[]) {
-  const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
-    cwd, stderr: "pipe", stdout: "ignore",
-    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0",
-      GIT_CONFIG_PARAMETERS: undefined },
-  });
-  if (!result.success) throw new Error(result.stderr.toString());
+function writeSource(root: string) {
+  return writePlugin(root, "source repository", { name: "installed" }, `
+    import { writeFile } from "node:fs/promises";
+    await writeFile(new URL("./imported", import.meta.url), "");
+    export default { init() {} };
+  `);
 }
 
-async function withInstallHome(run: (home: string, repo: string) => Promise<void>) {
+type InstallCase = (home: string, repo: string) => Promise<void>;
+
+async function withInstallHome(run: InstallCase) {
   await withTempHome(async (root) => {
     const home = join(root, "home");
     await ensureHome(home);
-    const repo = await writePlugin(root, "source repository", { name: "installed" }, `
-      import { writeFile } from "node:fs/promises";
-      await writeFile(new URL("./imported", import.meta.url), "");
-      export default { init() {} };
-    `);
-    git(repo, "init", "--template=");
-    await run(home, repo);
+    await run(home, await writeSource(root));
   });
 }
 
-function commitFixture(repo: string) {
-  git(repo, "add", "--", ".");
-  git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture", "-c", "commit.gpgsign=false",
-    "commit", "-m", "Add plugin fixture");
+// Only clone from this repo. Tests that change the source use withInstallHome.
+let sourceRoot: string | undefined;
+let committedSource: string | undefined;
+
+afterAll(async () => {
+  if (sourceRoot) await rm(sourceRoot, { recursive: true, force: true });
+});
+
+async function withCommittedSource(run: InstallCase) {
+  if (!committedSource) {
+    sourceRoot = await mkdtemp(join(tmpdir(), "windline-source-"));
+    const repo = await writeSource(sourceRoot);
+    commitFixture(repo);
+    committedSource = repo;
+  }
+  const repo = committedSource;
+  await withTempHome(async (home) => {
+    await ensureHome(home);
+    await run(home, repo);
+  });
 }
 
 async function cli(home: string, ...args: string[]) {
@@ -55,8 +67,7 @@ function installFromBin(home: string, source: string, env: NodeJS.ProcessEnv) {
 }
 
 test.each(["absolute path", "file URL"])("installs a plugin from a local %s", async (form) => {
-  await withInstallHome(async (home, repo) => {
-    commitFixture(repo);
+  await withCommittedSource(async (home, repo) => {
     const source = form === "file URL" ? pathToFileURL(repo).href : repo;
     expect(await cli(home, "plugin", "install", source)).toEqual({
       code: 0, out: ['Installed plugin "installed".'], err: [],
@@ -82,8 +93,7 @@ test.each(["absolute path", "file URL"])("installs a plugin from a local %s", as
 });
 
 test("loads a newly installed plugin in a running runtime", async () => {
-  await withInstallHome(async (home, repo) => {
-    commitFixture(repo);
+  await withCommittedSource(async (home, repo) => {
     const action = spyOn(runtime, "requestPluginAction").mockResolvedValue(true);
     try {
       expect(await cli(home, "plugin", "install", repo)).toEqual({
@@ -97,8 +107,7 @@ test("loads a newly installed plugin in a running runtime", async () => {
 });
 
 test("a provider conflict points to enable because reload would keep the plugin disabled", async () => {
-  await withInstallHome(async (home, repo) => {
-    commitFixture(repo);
+  await withCommittedSource(async (home, repo) => {
     const action = spyOn(runtime, "requestPluginAction").mockImplementation(async () => {
       await setPluginDisabled(home, "installed", true);
       throw new Error("Scope allows one provider.");
@@ -205,14 +214,13 @@ test("narrows Git's inherited protocol list", async () => {
 });
 
 test.each(["directory", "empty directory", "file", "dangling symlink"])("leaves an existing plugin %s alone", async (kind) => {
-  await withInstallHome(async (home, repo) => {
+  await withCommittedSource(async (home, repo) => {
     const plugins = join(home, "plugins");
     const destination = join(plugins, "installed");
     if (kind === "directory") await writePlugin(home, "installed", {}, "// Existing plugin");
     if (kind === "empty directory") await mkdir(destination);
     if (kind === "file") await writeFile(destination, "existing file");
     if (kind === "dangling symlink") await symlink("missing", destination);
-    commitFixture(repo);
 
     expect(await cli(home, "plugin", "install", repo)).toEqual({
       code: 1, out: [], err: ['Plugin path for "installed" already exists.'],
@@ -227,8 +235,7 @@ test.each(["directory", "empty directory", "file", "dangling symlink"])("leaves 
 });
 
 test("keeps competing files added before plugin publication", async () => {
-  await withInstallHome(async (home, repo) => {
-    commitFixture(repo);
+  await withCommittedSource(async (home, repo) => {
     const plugins = join(home, "plugins");
     const marker = join(plugins, "installed", "marker");
     const rename = fs.rename;
@@ -254,8 +261,7 @@ test("keeps competing files added before plugin publication", async () => {
 });
 
 test("publishes one checkout when two installs use the same manifest name", async () => {
-  await withInstallHome(async (home, repo) => {
-    commitFixture(repo);
+  await withCommittedSource(async (home, repo) => {
     const results = await Promise.all([cli(home, "plugin", "install", repo), cli(home, "plugin", "install", repo)]);
     expect(results.map(({ code }) => code).sort()).toEqual([0, 1]);
     expect(results.flatMap(({ err }) => err)).toEqual(['Plugin path for "installed" already exists.']);
@@ -287,7 +293,6 @@ test.each([
 
 test("reports clone failure and removes staging", async () => {
   await withInstallHome(async (home, repo) => {
-    await rm(join(repo, ".git"), { recursive: true });
     const result = await cli(home, "plugin", "install", repo);
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain("Cannot clone plugin source.");
@@ -305,8 +310,7 @@ test("removes staging when Git is missing from PATH", async () => {
 });
 
 test.each(["rename", "data directory creation"] as const)("cleans up after %s fails", async (operation) => {
-  await withInstallHome(async (home, repo) => {
-    commitFixture(repo);
+  await withCommittedSource(async (home, repo) => {
     const failure = operation === "rename" ? spyOn(fs, "rename") : spyOn(homeDirs, "ensurePluginDataDir");
     failure.mockRejectedValueOnce(new Error("Filesystem error."));
     try {
@@ -466,6 +470,7 @@ test("copy preserves legacy SDK links, excludes local dependencies and skips lif
       import { scopes } from "@windline/sdk";
       if (!scopes.length) throw new Error("Missing SDK scopes");
     `);
+    await mkdir(join(repo, ".git"));
     await mkdir(join(repo, "nested", "node_modules"), { recursive: true });
     await writeFile(join(repo, "nested", "node_modules", "stale"), "");
     await writeFile(join(repo, "nested", ".git"), "gitdir: /elsewhere");
@@ -546,7 +551,7 @@ test.each(["--git", "--copy"])("%s rolls back failed dependency installs", async
     await writeFile(join(repo, "package.json"), JSON.stringify({
       name: "fixture", dependencies: { missing: "link:./absent" },
     }));
-    commitFixture(repo);
+    if (flag === "--git") commitFixture(repo);
     const result = await cli(home, "plugin", "install", flag, repo);
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain("Cannot install plugin dependencies");

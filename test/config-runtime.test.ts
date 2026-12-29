@@ -75,7 +75,15 @@ const clientSource = `
 async function replaceFile(path: string, contents: string): Promise<void> {
   const temporary = `${path}.replacement`;
   await writeFile(temporary, contents);
-  await rename(temporary, path);
+  // A Windows reader can briefly prevent replacement while Core reloads the file.
+  for (let retries = 0; ; retries++) {
+    try {
+      return await rename(temporary, path);
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM" || retries >= 5) throw error;
+      await Bun.sleep(20 * (retries + 1));
+    }
+  }
 }
 
 async function until(check: () => boolean): Promise<void> {

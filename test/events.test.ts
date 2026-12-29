@@ -125,7 +125,6 @@ test("runs pre, run, and end in order with the same envelope and untouched data"
     expect(hook.preEnvelope.data === data).toBe(true);
     expect(accessed).toEqual([]);
     expect(outcome).toEqual({ cancelled: false, cancels: [], result: { status: "done" }, errors: [] });
-    expect(outcome.result?.status).toBe("done");
     expect(hook.endInfo.result).toBe(outcome.result);
   });
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { withFakeGit } from "./git-fixtures";
+import { commitFixture, withFakeGit } from "./git-fixtures";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ensureHome } from "@windline/core";
@@ -95,27 +95,7 @@ async function createRepo(root: string, name = "source"): Promise<string> {
   await mkdir(repo, { recursive: true });
   await writeFile(join(repo, "windline.json"), JSON.stringify({ name: "installed", entry: "main.ts" }));
   await writeFile(join(repo, "main.ts"), "export default { init() {} };\n");
-  const env = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_COUNT: "0",
-    GIT_CONFIG_PARAMETERS: undefined,
-    GIT_AUTHOR_NAME: "n",
-    GIT_AUTHOR_EMAIL: "n",
-    GIT_COMMITTER_NAME: "n",
-    GIT_COMMITTER_EMAIL: "n",
-  };
-  function git(...args: string[]) {
-    const result = Bun.spawnSync(["git", ...args], { cwd: repo, env, stderr: "pipe" });
-    if (!result.success) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  }
-  git("init", "--template=");
-  git("add", "--", ".");
-  const tree = git("write-tree");
-  git("-c", "user.name=n", "-c", "user.email=n", "update-ref", "HEAD",
-    git("-c", "user.name=n", "-c", "user.email=n", "commit-tree", tree, "-m", "fixture"));
+  commitFixture(repo);
   return repo;
 }
 
@@ -135,7 +115,7 @@ test("all commands keep today's text with an injected non-TTY UI", async () => {
   await withTempHome(async (home) => {
     await prepareHome(home);
     const repo = await createRepo(home);
-    const { ui } = makeUi(false);
+    const { ui, stderr } = makeUi(false);
     expect(ui.color).toBe(false);
     expect(ui.animate).toBe(false);
 
@@ -163,13 +143,10 @@ test("all commands keep today's text with an injected non-TTY UI", async () => {
       [["unknown"], 2, [], [usage]],
     ];
 
-    await withFakeGit(home, "await Bun.sleep(300);", async () => {
-      for (const [args, code, out, err] of checks) {
-        const result = await invoke(args, home, ui);
-        expect(result).toEqual({ code, out, err });
-        expect(JSON.stringify(result)).not.toContain("\u001b");
-      }
-    });
+    for (const [args, code, out, err] of checks) {
+      expect(await invoke(args, home, ui)).toEqual({ code, out, err });
+    }
+    expect(stderr.text()).toBe("");
   });
 });
 
@@ -237,7 +214,7 @@ test("raw config and schema output stays byte-identical in styled mode", async (
       const plainResult = await invoke(args, home, plain);
       const styledResult = await invoke(args, home, styled);
       expect(styledResult).toEqual(plainResult);
-      expect(JSON.stringify(styledResult)).not.toContain("\u001b");
+      expect([...styledResult.out, ...styledResult.err].join("\n")).not.toContain("\u001b");
     }
   });
 });
@@ -277,7 +254,7 @@ test("styled install updates a long safe label and prints a green success line",
 test("styled clone errors escape Git controls after clearing the spinner", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    const repo = await createRepo(home);
+    const repo = join(home, "source");
     const { ui, stderr } = makeUi(true);
     const out: string[] = [];
     const err: string[] = [];
@@ -304,7 +281,7 @@ test("styled clone errors escape Git controls after clearing the spinner", async
 test("styled stalled install reports its phase and clears the spinner", async () => {
   await withTempHome(async (home) => {
     await ensureHome(home);
-    const repo = await createRepo(home);
+    const repo = join(home, "source");
     const { ui, stderr } = makeUi(true);
     const out: string[] = [];
     const err: string[] = [];

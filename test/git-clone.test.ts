@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { withFakeGit } from "./git-fixtures";
+import { commitFixture, withFakeGit } from "./git-fixtures";
 import { join } from "node:path";
 import { ensureHome } from "@windline/core";
 import { runCli } from "../src/cli";
@@ -47,21 +48,7 @@ async function expectChildExited(bin: string) {
 
 async function createSource(root: string) {
   const repo = await writePlugin(join(root, "fixtures"), "source", { name: "installed" });
-  const env = {
-    ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0",
-    GIT_CONFIG_PARAMETERS: undefined,
-    GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture",
-    GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture",
-  };
-  function git(...args: string[]) {
-    const result = Bun.spawnSync(["git", ...args], { cwd: repo, env, stderr: "pipe" });
-    if (!result.success) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  }
-  git("init", "--template=");
-  git("add", "--", ".");
-  const tree = git("write-tree");
-  git("update-ref", "HEAD", git("commit-tree", tree, "-m", "Add plugin fixture"));
+  commitFixture(repo);
   return repo;
 }
 
@@ -117,22 +104,32 @@ test("stalls in Connecting before Git prints progress", async () => {
   });
 }, 15_000);
 
-test("lets a clone run past three stall windows while bytes or counts increase", async () => {
+test("bytes, counts and a restarted counter each extend the clone deadline", async () => {
   await withTempHome(async (home) => {
-    await ensureHome(home);
-    const repo = await createSource(home);
-    const window = 800;
     await withFakeGit(home, `
-      for (let step = 1; step <= 10; step++) {
-        await Bun.sleep(260);
-        const count = step <= 5 ? 1 : step;
-        report("Receiving objects: " + count + "% (" + count + "/100), " + Math.min(step, 5) + " KiB | 200 KiB/s\\r");
+      import { existsSync } from "node:fs";
+      for (const [count, kb] of [[1, 1], [1, 2], [2, 2], [3, 2], [1, 2]]) {
+        report("Receiving objects: " + count + "% (" + count + "/100), " + kb + " KiB | 200 KiB/s\\r");
       }
-    `, async () => {
-      const started = performance.now();
-      expect(await installPlugin(home, repo, { stallMs: window })).toBe("installed");
-      expect(performance.now() - started).toBeGreaterThan(3 * window);
-      expect(await readdir(join(home, "plugins"))).toEqual(["installed"]);
+      setTimeout(() => process.exit(1), 5000);
+      while (!existsSync(marker("finish"))) await Bun.sleep(10);
+      process.exit(0);
+    `, async (bin) => {
+      let received = 0;
+      jest.useFakeTimers();
+      try {
+        await runClone("source", "staging", {
+          stallMs: 1_500,
+          onProgress() {
+            // Missing even one reset leaves a 2,000 ms gap before the next update.
+            jest.advanceTimersByTime(1_000);
+            if (++received === 5) writeFileSync(join(bin, "finish"), "");
+          },
+        });
+        expect(received).toBe(5);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 }, 15_000);
@@ -189,21 +186,6 @@ test("cleans up a child that keeps stderr open after Git exits", async () => {
     await withFakeGit(home, `${childScript} child.unref(); process.exit(0);`, async (bin) => {
       await runClone("source", "staging", { stallMs: 1_000 });
       await expectChildExited(bin);
-    });
-  });
-}, 15_000);
-
-test("treats a lower counter as a restarted progress phase", async () => {
-  await withTempHome(async (home) => {
-    await ensureHome(home);
-    const repo = await createSource(home);
-    await withFakeGit(home, `
-      report("Receiving objects: 80% (80/100), 10 KiB | 100 KiB/s\\r");
-      await Bun.sleep(1500);
-      report("Receiving objects: 1% (1/100), 1 KiB | 100 KiB/s\\r");
-      await Bun.sleep(1200);
-    `, async () => {
-      expect(await installPlugin(home, repo, { stallMs: 2_000 })).toBe("installed");
     });
   });
 }, 15_000);

@@ -5,9 +5,9 @@ import { join } from "node:path";
 
 let launcher: Promise<string> | undefined;
 
-// A shell script on PATH cannot stand in for an .exe. Build one launcher
-// per test process and link it beside each fixture's own script.
-async function buildLauncher() {
+// A shell script on PATH cannot stand in for an .exe. Hard-link one
+// launcher beside each fixture's own script.
+export async function buildLauncher() {
   const root = await mkdtemp(join(tmpdir(), "windline-tools-"));
   process.once("exit", () => rmSync(root, { recursive: true, force: true }));
   const source = join(root, "launcher.mjs");
@@ -24,7 +24,8 @@ export async function writeTestTool(bin: string, name: string, script: string) {
   const path = join(bin, name);
   if (process.platform === "win32") {
     await writeFile(path + ".exe.mjs", script);
-    await link(await (launcher ??= buildLauncher()), path + ".exe");
+    const exe = process.env.WINDLINE_TEST_LAUNCHER ?? await (launcher ??= buildLauncher());
+    await link(exe, path + ".exe");
   } else {
     const source = path + ".mjs";
     await writeFile(source, script);

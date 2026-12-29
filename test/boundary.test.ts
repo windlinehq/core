@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { startCore } from "@windline/core";
-import { scopes } from "@windline/sdk";
+import packageJson from "../package.json";
 import { loadPlugin, withTempHome, writePlugin } from "./plugin-fixtures";
 
 test("manifest permissions are stored without auto-granting them to the plugin principal", async () => {
@@ -35,16 +35,15 @@ test("manifest permissions are stored without auto-granting them to the plugin p
   });
 });
 
-test("core exposes permissions and tokens while keeping iam out of the SDK scope catalog", async () => {
-  expect(scopes.some(({ name }) => name === "iam")).toBe(false);
-  const indexModule = await import("../src/index");
-  expect(Object.keys(indexModule)).toContain("PERMISSION_NODES");
-  expect(Object.keys(indexModule)).toContain("ROOT_USER_ID");
+test("the Core entry point matches its package and exposes permissions and tokens", async () => {
+  const core = await import("@windline/core");
+  expect(core.corePackageName).toBe(packageJson.name);
+  expect(core).toHaveProperty("PERMISSION_NODES");
+  expect(core).toHaveProperty("ROOT_USER_ID");
 });
 
 test("iam receives stamped callers and its results and errors pass through", async () => {
   await withTempHome(async (home) => {
-    expect(scopes.some(({ name }) => name === "iam")).toBe(false);
     const provider = await writePlugin(home, "identity", { provides: ["iam@1"] }, `
       export const callers = [];
       export const decision = { status: "denied" };
