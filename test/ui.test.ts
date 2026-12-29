@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { withFakeGit } from "./git-fixtures";
+import { commitFixture, withFakeGit } from "./git-fixtures";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ensureHome } from "@windline/core";
@@ -95,27 +95,7 @@ async function createRepo(root: string, name = "source"): Promise<string> {
   await mkdir(repo, { recursive: true });
   await writeFile(join(repo, "windline.json"), JSON.stringify({ name: "installed", entry: "main.ts" }));
   await writeFile(join(repo, "main.ts"), "export default { init() {} };\n");
-  const env = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_COUNT: "0",
-    GIT_CONFIG_PARAMETERS: undefined,
-    GIT_AUTHOR_NAME: "n",
-    GIT_AUTHOR_EMAIL: "n",
-    GIT_COMMITTER_NAME: "n",
-    GIT_COMMITTER_EMAIL: "n",
-  };
-  function git(...args: string[]) {
-    const result = Bun.spawnSync(["git", ...args], { cwd: repo, env, stderr: "pipe" });
-    if (!result.success) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  }
-  git("init", "--template=");
-  git("add", "--", ".");
-  const tree = git("write-tree");
-  git("-c", "user.name=n", "-c", "user.email=n", "update-ref", "HEAD",
-    git("-c", "user.name=n", "-c", "user.email=n", "commit-tree", tree, "-m", "fixture"));
+  commitFixture(repo);
   return repo;
 }
 
