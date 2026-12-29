@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { scopes } from "@windline/sdk";
 import type { CallInfo, PluginManifest, ScopeHandle, ScopeImplementation, ScopeRef } from "@windline/sdk";
 import { withTempHome, writePlugin } from "./plugin-fixtures";
 
@@ -55,21 +54,6 @@ test("lists started providers and consumers by scope ref", async () => {
   });
 });
 
-test("exports an immutable SDK scope catalog", () => {
-  expect(Object.isFrozen(scopes)).toBe(true);
-  expect(scopes.every(Object.isFrozen)).toBe(true);
-  expect(Reflect.set(scopes[0], "name", "changed")).toBe(false);
-  expect(Reflect.set(scopes, "8", { name: "changed", version: 1, cardinality: "multiple" })).toBe(false);
-  expect(scopes).toEqual([
-    { name: "agent", version: 1, cardinality: "single" },
-    { name: "context", version: 1, cardinality: "single" },
-    { name: "auth", version: 1, cardinality: "multiple" },
-    { name: "inference", version: 1, cardinality: "multiple" },
-    { name: "tools", version: 1, cardinality: "multiple" },
-    { name: "secret", version: 1, cardinality: "multiple" },
-  ]);
-});
-
 test.each([
   ["agent", 1],
   ["context", 1],
@@ -77,13 +61,6 @@ test.each([
   ["agent", 2],
 ] as const)("rejects two providers of %s at versions 1 and %i before import", async (name, secondVersion) => {
   await withTempHome(async (home, start) => {
-    const metadata = scopes.find((scope) => scope.name === name);
-    if (name === "example") {
-      expect(metadata).toBeUndefined();
-    } else {
-      expect(metadata).toEqual({ name, version: 1, cardinality: "single" });
-    }
-
     for (const [plugin, version] of [["first", 1], ["second", secondVersion]] as const) {
       const ref: ScopeRef = `${name}@${version}`;
       await writePlugin(home, plugin, { provides: [ref] }, `

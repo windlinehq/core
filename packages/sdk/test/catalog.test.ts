@@ -35,11 +35,6 @@ test("scope catalog contains all six scopes with expected cardinalities and immu
     { name: "tools", version: 1, cardinality: "multiple" },
     { name: "secret", version: 1, cardinality: "multiple" },
   ]);
-
-  const single = scopes.filter((s) => s.cardinality === "single").map((s) => `${s.name}@${s.version}`);
-  const multiple = scopes.filter((s) => s.cardinality === "multiple").map((s) => `${s.name}@${s.version}`);
-  expect(single).toEqual(["agent@1", "context@1"]);
-  expect(multiple).toEqual(["auth@1", "inference@1", "tools@1", "secret@1"]);
 });
 
 test("scope and core event catalogs are frozen and contain stable keys", () => {
